@@ -150,7 +150,7 @@ WHERE [ETL_JobRunID] = 'failed_pipeline_run_guid';
 
 # Create Azure SQL Data Warehouse
 
-## Create Staging Table
+## Create Raw Staging Table
 ```sql
 IF OBJECT_ID('stg.Vantage_Client', 'U') IS NOT NULL
     DROP TABLE [stg].[Vantage_Client];
@@ -177,7 +177,7 @@ CREATE TABLE [stg].[Vantage_Client](
 ) ON [PRIMARY];
 GO
 ```
-## Create Staging View
+## Create Preparation View
 ```sql
 CREATE OR ALTER VIEW [stg].[vw_Dim_Client] AS
 SELECT
@@ -485,6 +485,20 @@ BEGIN
 END;
 GO
 ```
+
+## Create Reporting View
+```sql
+CREATE OR ALTER VIEW [pbi].[vw_dim_client] AS 
+SELECT 
+    [ClientSID]  AS [Client SID],
+    [ClientCode] AS [Client Code],
+    [ClientName] AS [Client Name],
+    [ClientType] AS [Client Type]
+FROM [dim].[Client]
+WHERE [IsDeleted] = 0; -- Excludes soft-deleted entities from Power BI reports automatically
+GO
+```
+
 
 
 
