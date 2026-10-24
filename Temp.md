@@ -15,20 +15,52 @@ Every Kimball design process follows four sequential steps:
 
 ## Benefits of No Foreign Key Design
 
-1. Superior ETL/ELT Write Performance
+**1. Superior ETL/ELT Write Performance**
 * Eliminates Validation Bottlenecks: In an OLTP database, every INSERT or UPDATE into a child table forces the database engine to perform a synchronous index lookup on every referenced parent table. For a bulk load of 10 million rows into fact.Invoice, that means 30 to 40 million extra key checks across dim.Project, dim.Client, dim.Date, and dim.Currency. Removing FKs removes this write-amplification entirely.
 * Unlocks Massively Parallel Processing (MPP): Cloud data warehouses (Snowflake, BigQuery, Redshift, Azure Synapse) distribute data across independent storage nodes. Enforcing foreign key constraints across distributed nodes requires heavy inter-node network communication and locking, which destroys scaling efficiency.
 * Faster Index Maintenance: Dropping FK constraints removes the non-clustered index lookup dependency trees, allowing Azure SQL Database and Azure Data Factory (ADF) to utilize fast bulk-insert methods (bcp, BULK INSERT, or ADF High-Throughput Copy).
 
-2. Pipeline Resilience and Concurrency
+**2. Pipeline Resilience and Concurrency**
 * Eliminates Strict Execution Dependency: With physical FKs, pipelines must run in a strict rigid sequence (dim.Client $\to$ dim.Project $\to$ fact.Invoice). Without physical FK constraints, ADF pipelines can run dimension loads and fact loads concurrently in parallel, significantly shortening the nightly ETL batch window.
 * Prevents Pipeline Failures on Late-Arriving Data: If an invoice arrives from Deltek referencing a brand-new ClientID or ProjectID that hasn't synced into dim.Client yet, an enforced FK instantly throws a constraint error and fails the entire pipeline execution. Without physical FKs, the pipeline safely inserts the row, mapping the missing key to an "Unknown" surrogate key (-1) so business operations are not blocked.
 * Simplifies Data Wipes and Reloads: Truncating or re-ingesting a dimension table during staging or bug fixes does not require dropping, disabling, or re-enabling constraints across downstream fact tables.
 
-3. Simplified Schema Maintenance and Evolution
+**3. Simplified Schema Maintenance and Evolution**
 * Flexibility Across Multiple Source Systems: When consolidating multiple ERP systems (e.g., Deltek for Americas and SAP for Europe), natural keys between systems often overlap or lag behind. No physical FKs allow the data warehouse to ingest staging and fact records without waiting for enterprise master data management (MDM) reconciliation to complete.
 * Easier Schema Migrations: DDL updates, partitioning schemes, and column modifications can be executed on individual tables without managing complex constraint dependency chains.
 
+## Benefits of Soft-Delete
+
+**1. Preserves Historical Data & Report Accuracy**
+* Prevents Broken Foreign Keys & Orphan Facts: If a project manager deletes an obsolete project from Deltek, hard-deleting ProjectSID = 105 from dim.Project breaks every historical row in fact.Invoice that references that project. Soft-deleting retains ProjectSID = 105 in the dimension, ensuring historical invoices still group and aggregate correctly in reports.
+* Accurate Historical Point-in-Time Reporting: Financial audits require reporting results as they were at the close of a fiscal period. If records are hard-deleted, re-running a prior year's revenue or balance sheet report produces incorrect numbers because past entities no longer exist. Soft-delete keeps historical records intact for accurate retrospectives.
+
+**2. Enables Incremental ETL Delta Load Detection**
+* Tracking Deletes Across Source Systems: Source relational databases or API endpoints rarely broadcast DELETE triggers to downstream pipelines. When a record disappears from the source system, your Azure Data Factory (ADF) pipeline can identify missing keys during a full or delta sync and execute a simple UPDATE dim.Client SET IsDeleted = 1 statement.
+* Avoids Heavy Table Re-ingestion: Without soft-deletes, detecting deleted source records requires performing expensive full table scans (EXCEPT or NOT IN logic) across entire historical fact and dimension datasets on every load run.
+
+**3. Immediate Data Recovery & Audit Traceability**
+* Instant "Undo" Capability: Accidental deletes by operational users in Deltek or bugs in ETL transformation scripts can easily destroy data. With soft-delete, recovering data requires a simple SQL script:
+```sql
+UPDATE dim.Project SET IsDeleted = 0 WHERE ProjectSID = 105;
+```
+This avoids restoring entire database backups or point-in-time snapshots.
+* Compliance and Governance: Regulations (such as GDPR, HIPAA, or SOX financial compliance) often demand complete audit trails showing when records were marked inactive, who modified them, and what state they were in at any point in time.
+
+**4. Simplified Downstream Consumer Filtering**
+Exposing soft-deleted records to reporting tools allows data architects to separate operational active entities from inactive historical entities using database Views:
+```sql
+-- Exposes active clients for standard operational reports:
+CREATE VIEW [reporting].[v_ActiveClient] AS
+SELECT * 
+FROM [dim].[Client]
+WHERE [IsDeleted] = 0;
+
+-- Exposes ALL clients for historical audit reports:
+CREATE VIEW [reporting].[v_AllClientHistory] AS
+SELECT * 
+FROM [dim].[Client];
+```
 # Create Azure SQL Data Warehouse
 
 ## Create tables
