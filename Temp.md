@@ -194,7 +194,7 @@ WHERE [ETL_JobRunID] = 'failed_pipeline_run_guid';
 # Create Azure SQL Data Warehouse
 
 ## Entity-Relationship Diagram (Logical Schema)
-
+```text
                     +-----------------------+
                     |      dim.People       |
                     +-----------------------+
@@ -247,7 +247,7 @@ WHERE [ETL_JobRunID] = 'failed_pipeline_run_guid';
 |     TransactionCurrencySID --------------------------------+
 |     InvoiceBalance                                |
 +---------------------------------------------------+
-
+```
 ## Create Raw Staging Table
 ```sql
 IF OBJECT_ID('stg.Vantage_Client', 'U') IS NOT NULL
