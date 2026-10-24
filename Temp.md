@@ -150,6 +150,54 @@ WHERE [ETL_JobRunID] = 'failed_pipeline_run_guid';
 
 # Create Azure SQL Data Warehouse
 
+## Create Staging Table
+```sql
+IF OBJECT_ID('stg.Vantage_Client', 'U') IS NOT NULL
+    DROP TABLE [stg].[Vantage_Client];
+GO
+
+CREATE TABLE [stg].[Vantage_Client](
+    [ClientID]           [VARCHAR](32)    NOT NULL,
+    [Client]             [NVARCHAR](20)   NULL, -- ClientCode
+    [Name]               [NVARCHAR](100)  NULL, -- ClientName
+    [Type]               [NVARCHAR](10)   NULL, -- ClientType
+    [Status]             [VARCHAR](1)     NOT NULL, -- ActiveStatus
+    [ExportInd]          [VARCHAR](1)     NOT NULL,
+    [CurrentStatus]      [NVARCHAR](50)   NULL,
+    [CustomCurrencyCode] [NVARCHAR](3)    NULL, -- CurrencyCode
+    [ClientInd]          [VARCHAR](1)     NOT NULL,
+    [VendorInd]          [VARCHAR](1)     NOT NULL,
+    [LinkedVendor]       [NVARCHAR](20)   NULL,
+    [ParentID]           [VARCHAR](32)    NULL, -- ClientParentID
+    [CreateDate]         [DATETIME]       NULL,
+    [ModDate]            [DATETIME]       NULL,
+    
+    -- Enforces uniqueness & creates Clustered Index for fast MERGE joins
+    CONSTRAINT [PK_stg_Vantage_Client] PRIMARY KEY CLUSTERED ([ClientID] ASC)
+) ON [PRIMARY];
+GO
+```
+## Create Staging View
+```sql
+CREATE OR ALTER VIEW [stg].[vw_Dim_Client] AS
+SELECT
+    [ClientID]           AS [ClientID],
+    [Client]             AS [ClientCode],
+    [Name]               AS [ClientName],
+    [Type]               AS [ClientType],
+    [Status]             AS [ActiveStatus],
+    [ExportInd]          AS [ExportInd],
+    [CurrentStatus]      AS [CurrentStatus],
+    [CustomCurrencyCode] AS [CurrencyCode],
+    [ClientInd]          AS [ClientInd],
+    [VendorInd]          AS [VendorInd],
+    [LinkedVendor]       AS [LinkedVendor],
+    [ParentID]           AS [ClientParentID],
+    [CreateDate]         AS [CreateDate],
+    [ModDate]            AS [ModDate]
+FROM [stg].[Vantage_Client];
+GO
+```
 ## Create SCD Type 0 Conformed Dimension Table
 ```sql
 CREATE TABLE [dim].[Date] (
@@ -342,5 +390,102 @@ CREATE TABLE [fact].[Invoice] (
 );
 GO
 ```
+
+## Create Merge Procedure
+```sql
+CREATE OR ALTER PROCEDURE [etl].[usp_merge_dim_client]
+    @JobRunID VARCHAR(36) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    MERGE INTO [dim].[Client] WITH (HOLDLOCK) AS TARGET
+    USING [stg].[vw_Dim_Client] AS SOURCE
+    ON (TARGET.[ClientID] = SOURCE.[ClientID] AND TARGET.[SourceSystem] = 'Deltek')
+
+    -- 1. UPDATE MATCHED RECORDS (SCD Type 1 + Soft-Delete Re-activation)
+    WHEN MATCHED AND (
+        ISNULL(TARGET.[ClientCode], '')       <> ISNULL(SOURCE.[ClientCode], '')
+     OR ISNULL(TARGET.[ClientName], '')       <> ISNULL(SOURCE.[ClientName], '')
+     OR ISNULL(TARGET.[ClientType], '')       <> ISNULL(SOURCE.[ClientType], '')
+     OR TARGET.[ActiveStatus]                 <> SOURCE.[ActiveStatus]
+     OR TARGET.[ExportInd]                    <> SOURCE.[ExportInd]
+     OR ISNULL(TARGET.[CurrentStatus], '')    <> ISNULL(SOURCE.[CurrentStatus], '')
+     OR ISNULL(TARGET.[CurrencyCode], '')     <> ISNULL(SOURCE.[CurrencyCode], '')
+     OR TARGET.[ClientInd]                    <> SOURCE.[ClientInd]
+     OR TARGET.[VendorInd]                    <> SOURCE.[VendorInd]
+     OR ISNULL(TARGET.[LinkedVendor], '')     <> ISNULL(SOURCE.[LinkedVendor], '')
+     OR ISNULL(TARGET.[ClientParentID], '')   <> ISNULL(SOURCE.[ClientParentID], '')
+     OR TARGET.[IsDeleted]                    = 1
+    ) 
+    THEN UPDATE SET 
+        TARGET.[ClientCode]     = SOURCE.[ClientCode],
+        TARGET.[ClientName]     = SOURCE.[ClientName],
+        TARGET.[ClientType]     = SOURCE.[ClientType],
+        TARGET.[ActiveStatus]   = SOURCE.[ActiveStatus],
+        TARGET.[ExportInd]      = SOURCE.[ExportInd],
+        TARGET.[CurrentStatus]  = SOURCE.[CurrentStatus],
+        TARGET.[CurrencyCode]   = SOURCE.[CurrencyCode],
+        TARGET.[ClientInd]      = SOURCE.[ClientInd],
+        TARGET.[VendorInd]      = SOURCE.[VendorInd],
+        TARGET.[LinkedVendor]   = SOURCE.[LinkedVendor],
+        TARGET.[ClientParentID] = SOURCE.[ClientParentID],
+        TARGET.[IsDeleted]      = 0,
+        TARGET.[ETL_UpdateDate] = SYSUTCDATETIME(),
+        TARGET.[ETL_JobRunID]   = @JobRunID
+
+    -- 2. INSERT NEW RECORDS
+    WHEN NOT MATCHED BY TARGET THEN 
+        INSERT (
+            [ClientID], 
+            [ClientCode], 
+            [ClientName],
+            [ClientType],
+            [ActiveStatus],
+            [ExportInd],
+            [CurrentStatus],
+            [CurrencyCode],
+            [ClientInd],
+            [VendorInd],
+            [LinkedVendor],
+            [ClientParentID],
+            [SourceSystem],
+            [IsDeleted],
+            [ETL_InsertDate],
+            [ETL_UpdateDate],
+            [ETL_JobRunID]
+        ) 
+        VALUES (
+            SOURCE.[ClientID], 
+            SOURCE.[ClientCode], 
+            SOURCE.[ClientName],
+            SOURCE.[ClientType],
+            SOURCE.[ActiveStatus],
+            SOURCE.[ExportInd],
+            SOURCE.[CurrentStatus],
+            SOURCE.[CurrencyCode],
+            SOURCE.[ClientInd],
+            SOURCE.[VendorInd],
+            SOURCE.[LinkedVendor],
+            SOURCE.[ClientParentID],
+            'Deltek',
+            0,
+            SYSUTCDATETIME(),
+            SYSUTCDATETIME(),
+            @JobRunID
+        )
+
+    -- 3. SOFT-DELETE REMOVED SOURCE RECORDS
+    WHEN NOT MATCHED BY SOURCE AND TARGET.[SourceSystem] = 'Deltek' AND TARGET.[IsDeleted] = 0 THEN
+        UPDATE SET 
+            TARGET.[IsDeleted]      = 1,
+            TARGET.[ETL_UpdateDate] = SYSUTCDATETIME(),
+            TARGET.[ETL_JobRunID]   = @JobRunID;
+
+END;
+GO
+```
+
+
 
 
