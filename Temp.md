@@ -58,6 +58,11 @@ Slowly Changing Dimension Type 3 (SCD Type 3) is a dimensional modeling techniqu
 Fact Table is the central table in a Kimball star schema data warehouse. It stores the numerical measurements, metrics, and facts produced by a specific business process (such as issuing an invoice, logging a timesheet, or recording an expense).
 * While Dimension Tables provide context (Who, What, Where, When), the Fact Table contains the quantitative values that you aggregate, sum, average, or calculate in reports (How Much, How Many).
 
+**Transactional Fact Table**
+
+Transactional Fact Table is the most common and fundamental type of fact table in Kimball dimensional modeling. It records a single line item or event at the exact moment and place it occurs in a business process.
+* Every row in a transactional fact table represents an atomic transaction—such as issuing an invoice, recording a timesheet entry, swipe of a credit card, or making a bank deposit.
+
 ## Benefits of No Foreign Key Design
 
 **1. Superior ETL/ELT Write Performance**
@@ -108,31 +113,8 @@ FROM [dim].[Client];
 ```
 # Create Azure SQL Data Warehouse
 
-## Create tables
+## Create SCD Type 0 Conformed Dimension Table
 ```sql
--- 1. CONFORMED DIMENSION: Client (Soft-delete retained)
-CREATE TABLE [dim].[Client] (
-    [ClientSID]      INT IDENTITY(1,1) NOT NULL,
-    [ClientID]       VARCHAR(32)       NOT NULL,
-    [ClientCode]     NVARCHAR(20)      NULL,
-    [ClientName]     NVARCHAR(100)     NULL,
-    [ClientType]     NVARCHAR(10)      NULL,
-    [ActiveStatus]   VARCHAR(1)        NOT NULL DEFAULT ('A'),
-    [ClientParentID] VARCHAR(32)       NULL,
-    [IsDeleted]      BIT               NOT NULL DEFAULT (0), -- Soft Delete Flag
-    
-    -- ETL & Lineage Metadata
-    [SourceSystem]   VARCHAR(30)       NOT NULL DEFAULT ('Deltek'),
-    [ETL_InsertDate] DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
-    [ETL_UpdateDate] DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
-    [ETL_JobRunID]   VARCHAR(36)       NULL, -- ADF @pipeline().RunId
-    
-    CONSTRAINT [PK_Dim_Client] PRIMARY KEY CLUSTERED ([ClientSID] ASC),
-    CONSTRAINT [UC_Dim_Client] UNIQUE NONCLUSTERED ([SourceSystem] ASC, [ClientID] ASC)
-);
-GO
-
--- 2. CONFORMED DIMENSION: Date (Static calendar table)
 CREATE TABLE [dim].[Date] (
     [DateSID]           INT         NOT NULL, -- Smart Key: YYYYMMDD
     [Date]              DATE        NOT NULL,
@@ -154,51 +136,153 @@ CREATE TABLE [dim].[Date] (
     CONSTRAINT [PK_Dim_Date] PRIMARY KEY CLUSTERED ([DateSID] ASC)
 );
 GO
+```
+## Create SCD Type 1 Conformed Dimension Table
+```sql
+CREATE TABLE [dim].[Client] (
+    [ClientSID]      INT IDENTITY(1,1) NOT NULL,
+    [ClientID]       VARCHAR(32)       NOT NULL,
+    [ClientCode]     NVARCHAR(20)      NULL,
+    [ClientName]     NVARCHAR(100)     NULL,
+    [ClientType]     NVARCHAR(10)      NULL,
+    [ActiveStatus]   VARCHAR(1)        NOT NULL DEFAULT ('A'),
+    [ClientParentID] VARCHAR(32)       NULL,
+    [IsDeleted]      BIT               NOT NULL DEFAULT (0),
+    
+    -- ETL & Lineage Metadata
+    [SourceSystem]   VARCHAR(30)       NOT NULL DEFAULT ('Deltek'),
+    [ETL_InsertDate] DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
+    [ETL_UpdateDate] DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
+    [ETL_JobRunID]   VARCHAR(36)       NULL,
+    
+    CONSTRAINT [PK_Dim_Client] PRIMARY KEY CLUSTERED ([ClientSID] ASC),
+    CONSTRAINT [UC_Dim_Client] UNIQUE NONCLUSTERED ([SourceSystem] ASC, [ClientID] ASC)
+);
+GO
 
--- 3. CONFORMED DIMENSION: Currency (Soft-delete retained)
 CREATE TABLE [dim].[Currency] (
     [CurrencySID]    INT IDENTITY(1,1) NOT NULL,
     [Value]          NVARCHAR(3)       NOT NULL, -- ISO Code (USD, EUR)
     [Symbol]         NVARCHAR(10)      NULL,     -- Symbol ($, €)
-    [IsDeleted]      BIT               NOT NULL DEFAULT (0), -- Soft Delete Flag
+    [IsDeleted]      BIT               NOT NULL DEFAULT (0),
     
     -- ETL & Lineage Metadata
     [SourceSystem]   VARCHAR(30)       NOT NULL DEFAULT ('MasterData'),
     [ETL_InsertDate] DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
     [ETL_UpdateDate] DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
-    [ETL_JobRunID]   VARCHAR(36)       NULL, -- ADF @pipeline().RunId
+    [ETL_JobRunID]   VARCHAR(36)       NULL,
     
     CONSTRAINT [PK_Dim_Currency] PRIMARY KEY CLUSTERED ([CurrencySID] ASC),
     CONSTRAINT [UC_Dim_Currency] UNIQUE NONCLUSTERED ([Value] ASC)
 );
 GO
 
--- 4. CONFORMED DIMENSION: Project (Soft-delete retained)
 CREATE TABLE [dim].[Project] (
-    [ProjectSID]         INT IDENTITY(1,1) NOT NULL,
-    [DeltekProjectID]    NVARCHAR(30)      NOT NULL,
-    [DeltekTaskID]       NVARCHAR(30)      NOT NULL,
-    [DeltekPhaseID]      NVARCHAR(30)      NOT NULL,
-    [ProjectName]        NVARCHAR(255)     NULL,
-    [ProjectClientSID]   INT               NULL,
-    [BillingClientSID]   INT               NULL,
-    [StartDateSID]       INT               NULL,
-    [EndDateSID]         INT               NULL,
-    [ContractDateSID]    INT               NULL,
-    [IsDeleted]          BIT               NOT NULL DEFAULT (0), -- Soft Delete Flag
+    [ProjectSID]                           INT IDENTITY(1,1) NOT NULL,
+    [DeltekProjectID]                      NVARCHAR(30)      NOT NULL,
+    [DeltekTaskID]                         NVARCHAR(30)      NOT NULL,
+    [DeltekPhaseID]                        NVARCHAR(30)      NOT NULL,
+    [ProjectName]                          NVARCHAR(255)     NULL,
+    [ProjectClientSID]                     INT               NULL,
+    [BillingClientSID]                     INT               NULL,
+    
+    -- Role-Playing People Outriggers (References dim.People)
+    [ProjectDirectorPeopleSID]             INT               NULL,
+    [ProjectManagerPeopleSID]              INT               NULL,
+    [BillerPeopleSID]                      INT               NULL,
+    [ServiceLineManagerPeopleSID]          INT               NULL,
+    [TechnicalDisciplineManagerPeopleSID]  INT               NULL,
+    [ProjectAdministratorPeopleSID]        INT               NULL,
+    [ProposalManagerPeopleSID]             INT               NULL,
+    
+    -- Role-Playing Dates (References dim.Date)
+    [StartDateSID]                         INT               NULL,
+    [EndDateSID]                           INT               NULL,
+    [ContractDateSID]                      INT               NULL,
+    [IsDeleted]                            BIT               NOT NULL DEFAULT (0),
     
     -- ETL & Lineage Metadata
-    [SourceSystem]       VARCHAR(30)       NOT NULL DEFAULT ('Deltek'),
-    [ETL_InsertDate]     DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
-    [ETL_UpdateDate]     DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
-    [ETL_JobRunID]       VARCHAR(36)       NULL, -- ADF @pipeline().RunId
+    [SourceSystem]                         VARCHAR(30)       NOT NULL DEFAULT ('Deltek'),
+    [ETL_InsertDate]                       DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
+    [ETL_UpdateDate]                       DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
+    [ETL_JobRunID]                         VARCHAR(36)       NULL,
     
     CONSTRAINT [PK_Dim_Project] PRIMARY KEY CLUSTERED ([ProjectSID] ASC),
     CONSTRAINT [UC_Dim_Project] UNIQUE NONCLUSTERED ([SourceSystem] ASC, [DeltekProjectID] ASC, [DeltekTaskID] ASC, [DeltekPhaseID] ASC)
 );
 GO
+```
+## Create SCD Type 2 Conformed Dimension Table
+```sql
+CREATE TABLE [dim].[People] (
+    [PeopleSID]                INT IDENTITY(1,1) NOT NULL,
+    [EmployeeID]               VARCHAR(50)       NOT NULL, -- Business Key
+    [FirstName]                NVARCHAR(100)     NULL,
+    [LastName]                 NVARCHAR(100)     NULL,
+    [PreferredName]            NVARCHAR(50)      NULL,
+    [Gender]                   VARCHAR(20)       NULL,
+    [JobTitle]                 NVARCHAR(100)     NULL,
+    [EmploymentStatus]         NVARCHAR(50)      NULL,
+    [ContractType]             NVARCHAR(50)      NULL,
+    [EmploymentType]           NVARCHAR(50)      NULL,
+    [FTE]                      DECIMAL(5,2)      NULL,
+    [HoursPerWeek]             DECIMAL(19,4)     NULL,
+    [Grade]                    NVARCHAR(50)      NULL,
+    
+    -- Dates & Retention
+    [StartDate]                DATE              NULL,
+    [TerminationDate]          DATE              NULL,
+    [LastWorkingDate]          DATE              NULL,
+    [ContinuousServiceDate]    DATE              NULL,
+    [ServiceYears]             INT               NULL,
+    [RegrettedNonRegretted]    NVARCHAR(50)      NULL,
+    [TerminationReason]        NVARCHAR(MAX)     NULL,
+    [ProbationStatus]          NVARCHAR(50)      NULL,
+    [ProbationEndDate]         DATE              NULL,
+    
+    -- Organizational & Geography
+    [Country]                  NVARCHAR(100)     NULL,
+    [Region]                   NVARCHAR(100)     NULL,
+    [Office]                   NVARCHAR(100)     NULL,
+    [ProfitCentre]             NVARCHAR(100)     NULL,
+    [TechnicalDiscipline]      NVARCHAR(100)     NULL,
+    [PrimaryServiceLine]       NVARCHAR(100)     NULL,
+    [CompanyCode]              NVARCHAR(50)      NULL,
+    
+    -- System Identifiers & Cross-System Mapping
+    [DeltekEmployeeID]         NVARCHAR(50)      NULL, -- ERP Integration Key
+    [DeltekManagerID]          NVARCHAR(50)      NULL,
+    [LineManager]              NVARCHAR(100)     NULL,
+    [ManagerEmployeeID]        NVARCHAR(50)      NULL,
+    [FederationID]             NVARCHAR(100)     NULL,
+    [FederationIDIT]           NVARCHAR(100)     NULL,
+    [WorkEmailAddress]         NVARCHAR(255)     NULL,
+    [AcquisitionCompanyName]   NVARCHAR(100)     NULL,
+    [AcquiredDate]             DATE              NULL,
+    [SalaryCurrency]           NVARCHAR(10)      NULL,
+    [SalaryEffectiveFrom]      DATE              NULL,
+    [Period]                   NVARCHAR(30)      NULL,
+    [FileName]                 NVARCHAR(255)     NULL,
+    [ActiveDirectoryPeopleSID] INT               NULL,
 
--- 5. TRANSACTIONAL FACT: Invoice (IsDeleted removed)
+    -- SCD Type 2 Range Columns
+    [ValidFrom]                DATETIME2         NOT NULL,
+    [ValidTo]                  DATETIME2         NULL,
+    [IsDeleted]                BIT               NOT NULL DEFAULT (0),
+    
+    -- ETL & Lineage Metadata
+    [SourceSystem]             VARCHAR(30)       NOT NULL DEFAULT ('PeopleHR'),
+    [ETL_InsertDate]           DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
+    [ETL_UpdateDate]           DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
+    [ETL_JobRunID]             VARCHAR(36)       NULL,
+
+    CONSTRAINT [PK_Dim_People] PRIMARY KEY CLUSTERED ([PeopleSID] ASC),
+    CONSTRAINT [UC_Dim_People] UNIQUE NONCLUSTERED ([SourceSystem] ASC, [EmployeeID] ASC, [ValidFrom] ASC)
+);
+GO
+```
+## Create Transactional Fact Table
+```sql
 CREATE TABLE [fact].[Invoice] (
     [InvoiceSID]             INT IDENTITY(1,1) NOT NULL,
     [InvoiceNumber]          NVARCHAR(12)      NOT NULL,
@@ -214,7 +298,7 @@ CREATE TABLE [fact].[Invoice] (
     [SourceSystem]           VARCHAR(30)       NOT NULL DEFAULT ('Deltek'),
     [ETL_InsertDate]         DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
     [ETL_UpdateDate]         DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
-    [ETL_JobRunID]           VARCHAR(36)       NULL, -- ADF @pipeline().RunId
+    [ETL_JobRunID]           VARCHAR(36)       NULL,
     
     CONSTRAINT [PK_Fact_Invoice] PRIMARY KEY CLUSTERED ([InvoiceSID] ASC),
     CONSTRAINT [UC_Fact_Invoice] UNIQUE NONCLUSTERED ([SourceSystem] ASC, [ProjectSID] ASC, [InvoiceNumber] ASC)
