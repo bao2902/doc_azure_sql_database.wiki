@@ -111,6 +111,43 @@ CREATE VIEW [reporting].[v_AllClientHistory] AS
 SELECT * 
 FROM [dim].[Client];
 ```
+## Benefits of ETL & Lineage Metadata Design
+
+In Kimball dimensional modeling and enterprise data warehousing, ETL & Lineage Metadata columns—such as SourceSystem, ETL_InsertDate, ETL_UpdateDate, and ETL_JobRunID—are non-business system attributes embedded directly into every dimension and fact table.
+* While business stakeholders focus on revenue, employee counts, and project balances, data engineers, system auditors, and BI admins depend on ETL metadata to keep the warehouse reliable, recoverable, and compliant.
+
+**1. End-to-End Pipeline Traceability & Debugging**
+When data anomalies or missing figures appear in Power BI reports, ETL_JobRunID provides instant, deterministic root-cause analysis:
+* Direct Pipeline Linking: In Azure Data Factory (ADF), @pipeline().RunId generates a unique 36-character GUID for every pipeline execution. Storing this GUID directly on table rows creates a 1:1 bridge between database records and ADF execution logs.
+* Rapid Fault Isolation: If 50,000 bad invoice rows are loaded due to a corrupted API response, querying WHERE ETL_JobRunID = 'c1234567-...' instantly pinpoints the exact execution run, timestamp, and source files responsible.
+
+**2. Multi-Source Conflict Resolution (SourceSystem)**
+When consolidating enterprise data from multiple source systems—such as Deltek ERP, PeopleHR, and Active Directory—data collision and ambiguity are major risks:
+* Conformed Identity Disambiguation: Storing SourceSystem ensures that if Deltek uses EMP-100 and PeopleHR also uses EMP-100 for two completely different people, the composite unique key (SourceSystem, EmployeeID) prevents primary key collisions.
+* Lineage Transparency: Reports can easily distinguish between employee attributes coming directly from HR systems versus ERP finance modules.
+
+**3. Optimized Incremental Loads & Delta Watermarking**
+Without metadata tracking timestamps, refreshing data requires performing expensive full-table scans or wiping and reloading tables completely:
+* Watermark Queries: Pipelines can query MAX(ETL_UpdateDate) to fetch only rows modified since the last pipeline run:
+```sql
+SELECT * FROM [stg].[Invoices] 
+WHERE [SourceLastModifiedDate] > (SELECT MAX([ETL_UpdateDate]) FROM [fact].[Invoice]);
+```
+* Performance Efficiency: Reduces pipeline execution times from hours to seconds and significantly reduces Azure SQL compute costs (DTUs/vCores).
+
+**4. Audit, Regulatory Compliance, and Governance**
+Data privacy laws (e.g., GDPR) and financial reporting regulations (e.g., SOX) require organizations to demonstrate data provenance and data integrity:
+* Immutable Timestamps: ETL_InsertDate using SYSUTCDATETIME() provides an unalterable, UTC-standardized audit record of exactly when a financial transaction or employee record entered the data warehouse.
+* SCD Type 2 Verification: When combined with ValidFrom/ValidTo in dim.People, insert and update timestamps prove to external auditors exactly when an employee's job title or salary rate was updated in the reporting system.
+
+5. Efficient Remediation and Disaster Recovery
+If a upstream API or flat file sends bad data, metadata allows targeted data cleaning without restoring entire database backups:
+* Granular Deletes/Rollbacks: You can remove or rollback data loaded during a failed pipeline run without impacting valid historical data:
+```sql
+DELETE FROM [fact].[Invoice] 
+WHERE [ETL_JobRunID] = 'failed_pipeline_run_guid';
+```
+
 # Create Azure SQL Data Warehouse
 
 ## Create SCD Type 0 Conformed Dimension Table
