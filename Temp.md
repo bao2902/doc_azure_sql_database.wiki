@@ -33,10 +33,25 @@ An Outrigger Dimension is a dimension table that joins directly to another dimen
 Slowly Changing Dimension (SCD) is a Kimball data warehousing concept used to manage and track changes to dimension attributes over time.
 * In operational source systems (like Deltek or PeopleHR), when an employee changes their job title or a client updates their billing address, the database usually overwrites the old record. In a data warehouse, simply overwriting data can break historical reporting. SCD strategies define how the data warehouse retains or overwrites historical context when operational data changes.
 
+**SCD Type 0**
+
+Slowly Changing Dimension Type 0 (SCD Type 0) is a dimensional modeling technique where dimension attributes never change. Once an attribute value is inserted into the data warehouse, it remains permanently static and immutable.
+* While types 1, 2, and 3 define different ways to process updates, SCD Type 0 explicitly forbids updates.
+
+**SCD Type 1**
+
+Slowly Changing Dimension Type 1 (SCD Type 1) is a data warehousing technique where changed attribute values in a dimension table directly overwrite existing values.
+* Unlike SCD Type 2—which creates a new row to preserve historical changes—SCD Type 1 maintains no history. The database table simply reflects the current, most up-to-date state of the source system.
+
 **SCD Type 2**
 
 Slowly Changing Dimension Type 2 (SCD Type 2) is a dimensional modeling technique used in data warehousing to preserve complete historical accuracy when dimension attributes change over time.
 * Instead of overwriting old data (Type 1), a Type 2 update adds a new row with a new surrogate key every time a tracked attribute changes. It uses effective date ranges (ValidFrom / ValidTo) and status flags to isolate current records from past versions.
+
+**SCD Type 3**
+
+Slowly Changing Dimension Type 3 (SCD Type 3) is a dimensional modeling technique where historical changes are tracked by adding new columns to the existing table, rather than adding new rows (Type 2) or overwriting data (Type 1).
+* SCD Type 3 is designed to preserve limited history—specifically, comparing a Current Value against a Prior/Previous Value for an attribute within the exact same record.
 
 ## Fact Table
 
