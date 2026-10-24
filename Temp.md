@@ -29,7 +29,7 @@ Every Kimball design process follows four sequential steps:
 * Flexibility Across Multiple Source Systems: When consolidating multiple ERP systems (e.g., Deltek for Americas and SAP for Europe), natural keys between systems often overlap or lag behind. No physical FKs allow the data warehouse to ingest staging and fact records without waiting for enterprise master data management (MDM) reconciliation to complete.
 * Easier Schema Migrations: DDL updates, partitioning schemes, and column modifications can be executed on individual tables without managing complex constraint dependency chains.
 
-## Benefits of Soft-Delete
+## Benefits of Soft-Delete Design
 
 **1. Preserves Historical Data & Report Accuracy**
 * Prevents Broken Foreign Keys & Orphan Facts: If a project manager deletes an obsolete project from Deltek, hard-deleting ProjectSID = 105 from dim.Project breaks every historical row in fact.Invoice that references that project. Soft-deleting retains ProjectSID = 105 in the dimension, ensuring historical invoices still group and aggregate correctly in reports.
