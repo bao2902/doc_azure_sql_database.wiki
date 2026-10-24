@@ -63,10 +63,17 @@ Fact Table is the central table in a Kimball star schema data warehouse. It stor
 Transactional Fact Table is the most common and fundamental type of fact table in Kimball dimensional modeling. It records a single line item or event at the exact moment and place it occurs in a business process.
 * Every row in a transactional fact table represents an atomic transaction—such as issuing an invoice, recording a timesheet entry, swipe of a credit card, or making a bank deposit.
 
-## Surrogate Key
+## Surrogate Key and Natural Key
+
+**Surrogate Key**
 
 Surrogate Key is an artificial, system-generated primary key—typically an auto-incrementing integer (INT IDENTITY(1,1)) or a hash key—assigned to every record in a data warehouse table.
 * Unlike a Natural Key (or Business Key, such as Deltek's ClientID or an employee's Social Security Number), a surrogate key has no business meaning outside the data warehouse environment.
+
+**Natural Key**
+
+Natural Key (also frequently called a Business Key or Domain Key) is an identifier that already exists in the real world or within an operational source system (such as Deltek Vantagepoint or PeopleHR). It uniquely identifies a business entity in the operational domain before that data ever reaches the data warehouse.
+* Unlike a Surrogate Key—which is an artificial integer created inside the warehouse—a natural key carries explicit operational meaning to business users.
 
 ## Benefits of Surrogate Key Design
 
@@ -185,6 +192,61 @@ WHERE [ETL_JobRunID] = 'failed_pipeline_run_guid';
 ```
 
 # Create Azure SQL Data Warehouse
+
+## Entity-Relationship Diagram (Logical Schema)
+
+                    +-----------------------+
+                    |      dim.People       |
+                    +-----------------------+
+                    | PK  PeopleSID (SCD2)  |
+                    |     EmployeeID        |
+                    |     DeltekEmployeeID  |<---------------+
+                    |     ValidFrom/ValidTo |                |
+                    +-----------------------+                |
+                       /    |   |   |    \                   |
+ (ProjectDirector /   /     |   |   |     \ (BillerPeopleSID |
+  ProjectManager /   /      |   |   |      ServiceLineMgr /  |
+  ProposalManager)  /       |   |   |      TechDiscipline/   |
+                   /        |   |   |      ProjectAdmin)     |
+                  v         v   v   v                        |
++-------------------------------------------------+          |
+|                   dim.Project                   |          |
++-------------------------------------------------+          |
+| PK  ProjectSID                                  |          |
+|     ProjectClientSID / BillingClientSID         |          |
+|     ProjectDirectorPeopleSID                    |          |
+|     ProjectManagerPeopleSID                     |          |
+|     BillerPeopleSID                             |          |
+|     ServiceLineManagerPeopleSID                 |          |
+|     TechnicalDisciplineManagerPeopleSID         |          |
+|     ProjectAdministratorPeopleSID               |          |
+|     ProposalManagerPeopleSID                    |          |
+|     DeltekProjectID / ProjectName               |          |
++-------------------------------------------------+          |
+   |   |   |                                                 |
+   |   |   +-------------------+                             |
+   |   +------------+          |                             |
+   |                |          |                             |
+   | (StartDateSID) |          | (ProjectSID)                |
+   |                | (EndDateSID)     |                     |
+   |                |          |       | (InvoiceDateSID)    |
+   v                v          v       v                     |
++---------------------------------------------------+        |
+|                     dim.Date                      |        |
++---------------------------------------------------+        |
+| PK  DateSID (YYYYMMDD)                            |        |
+|     Date / MonthName / Year / Quarter             |        |
++---------------------------------------------------+        |
+                                                             |
++---------------------------------------------------+        |
+|                    fact.Invoice                   |        |
++---------------------------------------------------+        |
+| PK  InvoiceSID                                    |        |
+|     ProjectSID                                    |        |
+|     ClientSID                                     |        |
+|     TransactionCurrencySID --------------------------------+
+|     InvoiceBalance                                |
++---------------------------------------------------+
 
 ## Create Raw Staging Table
 ```sql
