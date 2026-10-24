@@ -63,6 +63,42 @@ Fact Table is the central table in a Kimball star schema data warehouse. It stor
 Transactional Fact Table is the most common and fundamental type of fact table in Kimball dimensional modeling. It records a single line item or event at the exact moment and place it occurs in a business process.
 * Every row in a transactional fact table represents an atomic transaction—such as issuing an invoice, recording a timesheet entry, swipe of a credit card, or making a bank deposit.
 
+## Surrogate Key
+
+Surrogate Key is an artificial, system-generated primary key—typically an auto-incrementing integer (INT IDENTITY(1,1)) or a hash key—assigned to every record in a data warehouse table.
+* Unlike a Natural Key (or Business Key, such as Deltek's ClientID or an employee's Social Security Number), a surrogate key has no business meaning outside the data warehouse environment.
+
+## Benefits of Surrogate Key Design
+
+1. Fundamental Requirement for SCD Type 2 (Historical Tracking)
+This is the single most important reason for surrogate keys. Under Slowly Changing Dimension (SCD) Type 2, when an attribute changes (e.g., an employee changes departments or job titles), you insert a new row into the dimension table to capture the new state while preserving history.
+* A single natural key (EmployeeID = 'EMP-100') now exists on multiple rows in dim.People.
+* Natural keys can no longer serve as unique primary keys.
+* A surrogate key (PeopleSID = 101 for Junior level, PeopleSID = 205 for Senior level) allows the data warehouse to uniquely identify each historical snapshot and point fact transactions to the exact version active at that point in time.
+
+2. High-Performance Query Joins & Storage Efficiency
+* Integer Joins: Surrogate keys use standard fixed-width integers (INT = 4 bytes or BIGINT = 8 bytes). Natural keys are often long, variable strings (VARCHAR(32) or NVARCHAR(50)).
+* Storage Compression: In fact tables containing tens of millions of rows, storing a 4-byte integer foreign key instead of a 32-byte string natural key saves gigabytes of memory and storage.
+* Power BI VertiPaq Optimization: Power BI’s in-memory engine compresses and builds relationships exponentially faster on integer surrogate keys than on string business keys.
+
+3. Multi-Source System Integration (Disambiguation)
+When integrating multiple ERP or HR sources (e.g., Deltek Vantagepoint and PeopleHR):
+* Both systems might independently use the same key value (e.g., Deltek uses client code 1001 and PeopleHR uses employee ID 1001).
+* Combining them into a shared dimension table using natural keys causes primary key collisions.
+* Surrogate keys assign unique warehouse identifiers (ClientSID = 1, PeopleSID = 2) regardless of source system overlaps.
+
+4. Shielding the Data Warehouse from Source ERP Changes
+Source systems frequently undergo operational changes outside your control:
+* An ERP migration renumbers customer IDs.
+* A corporate merger updates account code structures.
+* A system admin reuses or recycles a deleted employee number.
+If facts and dimensions are joined on natural keys, source changes break your historical reports. Surrogate keys act as an insulation layer—upstream natural key changes require an update only in the dimension mapping, leaving millions of historical fact rows untouched.
+
+5. Graceful Handling of "Unknown" or "Late-Arriving" Data
+In fact processing, an invoice might arrive referencing a ClientID that hasn't been ingested into dim.Client yet.
+* With surrogate keys, you can point the fact row to a pre-defined -1 (Unknown Client) surrogate key row in dim.Client.
+* This prevents foreign key constraint failures and allows fact loading to proceed seamlessly without dropping valid financial transactions.
+
 ## Benefits of No Foreign Key Design
 
 **1. Superior ETL/ELT Write Performance**
