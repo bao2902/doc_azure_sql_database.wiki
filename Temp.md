@@ -1421,7 +1421,126 @@ WHERE [IsDeleted] = 0;
 GO
 ```
 
+### pbi.vw_Dim_People
+```sql
+CREATE OR ALTER VIEW [pbi].[vw_Dim_People] AS
+SELECT
+    -- Surrogate Key (Primary Key for Power BI Model Relationships)
+    [PeopleSID]                 AS [People Key],
+    
+    -- Business Keys
+    [EmployeeID]                AS [Employee Code],
+    [SageEmployeeID]            AS [Sage Employee Code],
+    [SupervisorEmployeeID]      AS [Supervisor Employee Code],
+    
+    -- Identity & Demographics
+    [FirstName]                 AS [First Name],
+    [LastName]                  AS [Last Name],
+    [PreferredName]             AS [Preferred Name],
+    COALESCE([PreferredName], [FirstName]) + ' ' + [LastName] AS [Full Name],
+    [Gender]                    AS [Gender],
+    [Email]                     AS [Email Address],
+    
+    -- Employment & Job Attributes
+    [JobTitle]                  AS [Job Title],
+    [EmploymentStatus]          AS [Employment Status],
+    [EmploymentType]            AS [Employment Type],
+    [FTE]                       AS [FTE],
+    
+    -- Organizational Structure
+    [CompanyCode]               AS [Company Code],
+    [Region]                    AS [Region],
+    [Country]                   AS [Country],
+    [Office]                    AS [Office Location],
+    [TechnicalDiscipline]       AS [Technical Discipline],
+    [PrimaryServiceLine]        [Primary Service Line],
+    
+    -- Lifecycle Dates
+    [HireDate]                  AS [Hire Date],
+    [TerminationDate]           AS [Termination Date],
+    
+    -- Financial Rates & Metrics
+    [JobCostRate]               AS [Job Cost Rate],
+    [PayRate]                   AS [Pay Rate],
+    [UtilizationRatio]          AS [Utilization Target Ratio],
+    
+    -- SCD Type 2 Audit Metadata
+    [ValidFrom]                 AS [Record Effective Date],
+    [SourceSystem]              AS [Source System]
 
+FROM [dim].[People]
+WHERE [IsCurrent] = 1 
+  AND [IsDeleted] = 0;
+GO
+```
 
+### pbi.vw_Dim_Project
+```sql
+CREATE OR ALTER VIEW [pbi].[vw_Dim_Project] AS
+SELECT
+    -- Surrogate Key (Primary Key for Power BI Model Relationships)
+    [ProjectSID]                           AS [Project Key],
+    
+    -- Composite Natural Business Keys
+    [DeltekProjectID]                      AS [Project Code],
+    [DeltekPhaseID]                        AS [Phase Code],
+    [DeltekTaskID]                         AS [Task Code],
+    
+    -- Core Project Attributes
+    [ProjectName]                          AS [Project Name],
+    
+    -- Client Role-Playing Dimension Keys
+    [ProjectClientSID]                     AS [Project Client Key],
+    [BillingClientSID]                     AS [Billing Client Key],
+    
+    -- People Role-Playing Dimension Keys (Outriggers to dim.People)
+    [ProjectDirectorPeopleSID]             AS [Project Director People Key],
+    [ProjectManagerPeopleSID]              AS [Project Manager People Key],
+    [BillerPeopleSID]                      AS [Biller People Key],
+    [ServiceLineManagerPeopleSID]          AS [Service Line Manager People Key],
+    [TechnicalDisciplineManagerPeopleSID]  AS [Technical Discipline Manager People Key],
+    [ProjectAdministratorPeopleSID]        AS [Project Administrator People Key],
+    [ProposalManagerPeopleSID]             AS [Proposal Manager People Key],
+    
+    -- Role-Playing Date Keys (Outriggers to dim.Date)
+    [StartDateSID]                         AS [Start Date Key],
+    [EndDateSID]                           AS [End Date Key],
+    [ContractDateSID]                      AS [Contract Date Key],
+    
+    -- Lineage Metadata
+    [SourceSystem]                         AS [Source System]
+
+FROM [dim].[Project]
+WHERE [IsDeleted] = 0;
+GO
+```
+
+### pbi.vw_Fact_Invoice
+```sql
+CREATE OR ALTER VIEW [pbi].[vw_Fact_Invoice] AS
+SELECT
+    -- Fact Primary Key
+    [InvoiceSID]             AS [Invoice Key],
+    
+    -- Degenerate Business Keys & Attributes
+    [InvoiceNumber]          AS [Invoice Number],
+    [InvoiceDescription]    AS [Invoice Description],
+    
+    -- Dimension Foreign Keys (For Power BI Star Schema Relationships)
+    [ProjectSID]             AS [Project Key],
+    [ClientSID]              AS [Client Key],
+    [TransactionCurrencySID] AS [Transaction Currency Key],
+    [InvoiceDateSID]         AS [Invoice Date Key],
+    [InvoiceDueDateSID]      AS [Invoice Due Date Key],
+    
+    -- Financial Fact Measures
+    [InvoiceBalance]        AS [Invoice Balance],
+    
+    -- Lineage Metadata
+    [SourceSystem]           AS [Source System]
+
+FROM [fact].[Invoice];
+GO
+```
 
 
