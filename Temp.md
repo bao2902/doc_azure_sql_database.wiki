@@ -6,7 +6,8 @@
 Kimball refers to the Dimensional Modeling methodology created by Ralph Kimball. It is one of the most widely adopted architectures for designing enterprise Data Warehouses and Business Intelligence (BI) systems.
 * The core philosophy of the Kimball approach is bottom-up and user-centric: the data warehouse should be designed around business processes (like sales, invoicing, or inventory) and formatted so end users and BI tools (like Power BI or Tableau) can query and understand it easily.
 
-**The 4 Core Steps of Kimball Modeling**
+### 4 Core Steps of Kimball Modeling
+
 Every Kimball design process follows four sequential steps:
 * Select the Business Process: Identify the operational activity you want to model (e.g., Invoicing, Project Management, Retail Sales).
 * Declare the Grain: Define exactly what one single row in the fact table represents (e.g., One individual invoice line item, One daily account snapshot). Declaring the grain first is critical—it prevents mixing granularities in the same table.
@@ -18,12 +19,12 @@ Every Kimball design process follows four sequential steps:
 Dimension Table is a foundational table in a Kimball star schema data warehouse that provides context, descriptive attributes, and background detail for a business process.
 * While Fact Tables hold the numerical measurements (metrics like invoice amounts or timesheet hours), Dimension Tables store the "verbs and nouns"—the Who, What, Where, When, and Why surrounding those numbers.
 
-**Conformed Dimension**
+### Conformed Dimension
 
 Conformed Dimension is a single, standardized dimension table designed to be shared and reused across multiple fact tables and business processes across an entire enterprise.
 * In Kimball dimensional modeling, conformed dimensions are the "glue" that holds an enterprise data warehouse together. Without conformed dimensions, you end up with isolated data silos; with them, you can perform cross-functional reporting across different areas of the business.
 
-**Outrigger Dimension**
+### Outrigger Dimension
 
 An Outrigger Dimension is a dimension table that joins directly to another dimension table rather than joining directly to a fact table.
 * In a classic Kimball Star Schema, all dimension tables connect directly to the central fact table like the points of a star. An outrigger breaks this strict rule slightly, creating a mini-relationship between two dimensions.
@@ -33,22 +34,22 @@ An Outrigger Dimension is a dimension table that joins directly to another dimen
 Slowly Changing Dimension (SCD) is a Kimball data warehousing concept used to manage and track changes to dimension attributes over time.
 * In operational source systems (like Deltek or PeopleHR), when an employee changes their job title or a client updates their billing address, the database usually overwrites the old record. In a data warehouse, simply overwriting data can break historical reporting. SCD strategies define how the data warehouse retains or overwrites historical context when operational data changes.
 
-**SCD Type 0**
+### SCD Type 0
 
 Slowly Changing Dimension Type 0 (SCD Type 0) is a dimensional modeling technique where dimension attributes never change. Once an attribute value is inserted into the data warehouse, it remains permanently static and immutable.
 * While types 1, 2, and 3 define different ways to process updates, SCD Type 0 explicitly forbids updates.
 
-**SCD Type 1**
+### SCD Type 1
 
 Slowly Changing Dimension Type 1 (SCD Type 1) is a data warehousing technique where changed attribute values in a dimension table directly overwrite existing values.
 * Unlike SCD Type 2—which creates a new row to preserve historical changes—SCD Type 1 maintains no history. The database table simply reflects the current, most up-to-date state of the source system.
 
-**SCD Type 2**
+### SCD Type 2
 
 Slowly Changing Dimension Type 2 (SCD Type 2) is a dimensional modeling technique used in data warehousing to preserve complete historical accuracy when dimension attributes change over time.
 * Instead of overwriting old data (Type 1), a Type 2 update adds a new row with a new surrogate key every time a tracked attribute changes. It uses effective date ranges (ValidFrom / ValidTo) and status flags to isolate current records from past versions.
 
-**SCD Type 3**
+### SCD Type 3
 
 Slowly Changing Dimension Type 3 (SCD Type 3) is a dimensional modeling technique where historical changes are tracked by adding new columns to the existing table, rather than adding new rows (Type 2) or overwriting data (Type 1).
 * SCD Type 3 is designed to preserve limited history—specifically, comparing a Current Value against a Prior/Previous Value for an attribute within the exact same record.
@@ -58,24 +59,26 @@ Slowly Changing Dimension Type 3 (SCD Type 3) is a dimensional modeling techniqu
 Fact Table is the central table in a Kimball star schema data warehouse. It stores the numerical measurements, metrics, and facts produced by a specific business process (such as issuing an invoice, logging a timesheet, or recording an expense).
 * While Dimension Tables provide context (Who, What, Where, When), the Fact Table contains the quantitative values that you aggregate, sum, average, or calculate in reports (How Much, How Many).
 
-**Transactional Fact Table**
+### Transactional Fact Table
 
 Transactional Fact Table is the most common and fundamental type of fact table in Kimball dimensional modeling. It records a single line item or event at the exact moment and place it occurs in a business process.
 * Every row in a transactional fact table represents an atomic transaction—such as issuing an invoice, recording a timesheet entry, swipe of a credit card, or making a bank deposit.
 
 ## Surrogate Key and Natural Key
 
-**Surrogate Key**
+### Surrogate Key
 
 Surrogate Key is an artificial, system-generated primary key—typically an auto-incrementing integer (INT IDENTITY(1,1)) or a hash key—assigned to every record in a data warehouse table.
 * Unlike a Natural Key (or Business Key, such as Deltek's ClientID or an employee's Social Security Number), a surrogate key has no business meaning outside the data warehouse environment.
 
-**Natural Key**
+### Natural Key
 
 Natural Key (also frequently called a Business Key or Domain Key) is an identifier that already exists in the real world or within an operational source system (such as Deltek Vantagepoint or PeopleHR). It uniquely identifies a business entity in the operational domain before that data ever reaches the data warehouse.
 * Unlike a Surrogate Key—which is an artificial integer created inside the warehouse—a natural key carries explicit operational meaning to business users.
 
-## Benefits of Surrogate Key Design
+## Benefits of Specific Designs
+
+### Benefits of Surrogate Key
 
 1. Fundamental Requirement for SCD Type 2 (Historical Tracking)
 This is the single most important reason for surrogate keys. Under Slowly Changing Dimension (SCD) Type 2, when an attribute changes (e.g., an employee changes departments or job titles), you insert a new row into the dimension table to capture the new state while preserving history.
@@ -106,7 +109,7 @@ In fact processing, an invoice might arrive referencing a ClientID that hasn't b
 * With surrogate keys, you can point the fact row to a pre-defined -1 (Unknown Client) surrogate key row in dim.Client.
 * This prevents foreign key constraint failures and allows fact loading to proceed seamlessly without dropping valid financial transactions.
 
-## Benefits of No Foreign Key Design
+### Benefits of No Foreign Key
 
 **1. Superior ETL/ELT Write Performance**
 * Eliminates Validation Bottlenecks: In an OLTP database, every INSERT or UPDATE into a child table forces the database engine to perform a synchronous index lookup on every referenced parent table. For a bulk load of 10 million rows into fact.Invoice, that means 30 to 40 million extra key checks across dim.Project, dim.Client, dim.Date, and dim.Currency. Removing FKs removes this write-amplification entirely.
@@ -122,7 +125,7 @@ In fact processing, an invoice might arrive referencing a ClientID that hasn't b
 * Flexibility Across Multiple Source Systems: When consolidating multiple ERP systems (e.g., Deltek for Americas and SAP for Europe), natural keys between systems often overlap or lag behind. No physical FKs allow the data warehouse to ingest staging and fact records without waiting for enterprise master data management (MDM) reconciliation to complete.
 * Easier Schema Migrations: DDL updates, partitioning schemes, and column modifications can be executed on individual tables without managing complex constraint dependency chains.
 
-## Benefits of Soft-Delete Design
+### Benefits of Soft-Delete
 
 **1. Preserves Historical Data & Report Accuracy**
 * Prevents Broken Foreign Keys & Orphan Facts: If a project manager deletes an obsolete project from Deltek, hard-deleting ProjectSID = 105 from dim.Project breaks every historical row in fact.Invoice that references that project. Soft-deleting retains ProjectSID = 105 in the dimension, ensuring historical invoices still group and aggregate correctly in reports.
@@ -154,7 +157,7 @@ CREATE VIEW [reporting].[v_AllClientHistory] AS
 SELECT * 
 FROM [dim].[Client];
 ```
-## Benefits of ETL & Lineage Metadata Design
+### Benefits of ETL & Lineage Metadata
 
 In Kimball dimensional modeling and enterprise data warehousing, ETL & Lineage Metadata columns—such as SourceSystem, ETL_InsertDate, ETL_UpdateDate, and ETL_JobRunID—are non-business system attributes embedded directly into every dimension and fact table.
 * While business stakeholders focus on revenue, employee counts, and project balances, data engineers, system auditors, and BI admins depend on ETL metadata to keep the warehouse reliable, recoverable, and compliant.
