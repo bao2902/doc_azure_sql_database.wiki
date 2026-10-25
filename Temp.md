@@ -298,7 +298,7 @@ CREATE TABLE [stg].[MasterData_Currency](
 ) ON [PRIMARY];
 GO
 ```
-## Create Preparation Views
+## Create Preparation Staging Views
 
 ### stg.vw_Dim_Client
 ```sql
@@ -649,10 +649,10 @@ END;
 GO
 ```
 
-### etl.usp_merge_Dim_Currency
+### etl.usp_Merge_Dim_Currency
 
 ```sql
-CREATE OR ALTER PROCEDURE [etl].[usp_merge_Dim_Currency]
+CREATE OR ALTER PROCEDURE [etl].[usp_Merge_Dim_Currency]
     @JobRunID VARCHAR(36) = NULL
 AS
 BEGIN
