@@ -416,6 +416,39 @@ CREATE TABLE [stg].[Vantage_Project](
 GO
 ```
 
+### stg.Vantage_Invoice
+```sql
+CREATE TABLE [stg].[Vantage_Invoice](
+    -- Composite Natural Business Key (Option A Quality Gate)
+    [InvoiceNumber]         [NVARCHAR](12)  NOT NULL,
+    [WBS1]                  [NVARCHAR](30)  NOT NULL,
+    [WBS2]                  [NVARCHAR](30)  NOT NULL DEFAULT (''),
+    [WBS3]                  [NVARCHAR](30)  NOT NULL DEFAULT (''),
+    
+    -- Client & Currency Foreign Natural Keys
+    [ClientID]              [NVARCHAR](32)  NULL,
+    [currencyCodeBill]      [NVARCHAR](3)   NULL,
+    [currencyCodeProj]      [NVARCHAR](3)   NULL,
+    
+    -- Dates & Text Attributes
+    [InvoiceDate]           [DATETIME2](3)  NULL,
+    [DueDate]               [DATETIME2](3)  NULL,
+    [InvComment]            [NVARCHAR](255) NULL,
+    
+    -- Financial Balance
+    [InvoiceBalance]        [DECIMAL](19,4) NULL,
+
+    -- Option A Quality Gate Constraint
+    CONSTRAINT [PK_stg_Vantage_Invoice] PRIMARY KEY CLUSTERED (
+        [InvoiceNumber] ASC,
+        [WBS1] ASC,
+        [WBS2] ASC,
+        [WBS3] ASC
+    )
+) ON [PRIMARY];
+GO
+```
+
 ## Create Preparation Staging Views
 
 ### stg.vw_Dim_Client
@@ -453,11 +486,6 @@ GO
 ### stg.vw_Dim_People
 ```sql
 CREATE OR ALTER VIEW [stg].[vw_Dim_People] AS
-/************************************************************************************
-Consolidated People Staging View
-Integrates stg.Vantage_People and stg.Sage_People into a unified staging stream
-matching the exact column layout of dim.People.
-**************************************************************************************/
 SELECT
     -- Business Keys
     COALESCE(UPPER(TRIM(s.[Deltek Employee Code])), UPPER(TRIM(v.[Employee]))) AS [EmployeeID],
@@ -510,10 +538,6 @@ GO
 ### stg.vw_Dim_Project
 ```sql
 CREATE OR ALTER VIEW [stg].[vw_Dim_Project] AS
-/************************************************************************************
-Project Staging View with Resolved Dimension SIDs
-Resolves foreign surrogate keys for People, Clients, and Dates.
-**************************************************************************************/
 SELECT
     -- Business Keys & Composite Grain
     UPPER(TRIM(p.[WBS1]))                                           AS [DeltekProjectID],
@@ -570,6 +594,51 @@ LEFT JOIN [dim].[People] prop
 GO
 ```
 
+### stg.vw_Fact_Invoice
+```sql
+CREATE OR ALTER VIEW [stg].[vw_Fact_Invoice] AS
+SELECT
+    -- Business Key
+    UPPER(TRIM(i.[InvoiceNumber]))                                  AS [InvoiceNumber],
+    
+    -- Resolved Foreign Dimension SIDs (Fallback to Unknown Key -1)
+    ISNULL(p.[ProjectSID], -1)                                      AS [ProjectSID],
+    ISNULL(c.[ClientSID], -1)                                       AS [ClientSID],
+    ISNULL(cur.[CurrencySID], -1)                                   AS [TransactionCurrencySID],
+    
+    -- Role-Playing Date SIDs (YYYYMMDD Format, Fallback to -1)
+    ISNULL(CAST(CONVERT(VARCHAR(8), i.[InvoiceDate], 112) AS INT), -1) AS [InvoiceDateSID],
+    ISNULL(CAST(CONVERT(VARCHAR(8), i.[DueDate], 112) AS INT), -1)     AS [InvoiceDueDateSID],
+    
+    -- Descriptive Text & Financial Balance
+    TRIM(i.[InvComment])                                            AS [InvoiceDescription],
+    ISNULL(i.[InvoiceBalance], 0.00)                                AS [InvoiceBalance],
+    
+    -- Lineage
+    'Deltek'                                                        AS [SourceSystem]
+
+FROM [stg].[Vantage_Invoice] i
+
+-- Project Dimension Lookup (Composite Deltek Key Match)
+LEFT JOIN [dim].[Project] p
+    ON p.[SourceSystem]     = 'Deltek'
+   AND p.[DeltekProjectID] = UPPER(TRIM(i.[WBS1]))
+   AND p.[DeltekPhaseID]   = ISNULL(UPPER(TRIM(i.[WBS2])), '')
+   AND p.[DeltekTaskID]    = ISNULL(UPPER(TRIM(i.[WBS3])), '')
+   AND p.[IsDeleted]       = 0
+
+-- Client Dimension Lookup
+LEFT JOIN [dim].[Client] c
+    ON c.[ClientID]  = UPPER(TRIM(i.[ClientID]))
+   AND c.[IsDeleted] = 0
+
+-- Currency Dimension Lookup (Fallback to Project Currency if Billing Currency is NULL)
+LEFT JOIN [dim].[Currency] cur
+    ON cur.[CurrencyCode] = COALESCE(UPPER(TRIM(i.[currencyCodeBill])), UPPER(TRIM(i.[currencyCodeProj])))
+   AND cur.[IsDeleted]    = 0;
+GO
+```
+
 ## Create Conformed Dimension Tables
 
 ### dim.Date
@@ -603,10 +672,6 @@ GO
 
 **Create SCD Type 1 Conformed Dimension Table**
 ```sql
-IF OBJECT_ID('dim.Currency', 'U') IS NOT NULL
-    DROP TABLE [dim].[Currency];
-GO
-
 CREATE TABLE [dim].[Currency](
     [CurrencySID]    [INT] IDENTITY(1,1) NOT NULL,
     [FromCurrency]   [VARCHAR](10)       NOT NULL,
@@ -1214,6 +1279,91 @@ BEGIN
             SOURCE.[EndDateSID],
             SOURCE.[ContractDateSID],
             0,
+            SOURCE.[SourceSystem],
+            @ExecutionTime,
+            @ExecutionTime,
+            @JobRunID
+        );
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF @@TRANCOUNT > 0
+            ROLLBACK TRANSACTION;
+
+        THROW;
+    END CATCH
+END;
+GO
+```
+
+### etl.usp_Merge_Fact_Invoice
+```sql
+CREATE OR ALTER PROCEDURE [etl].[usp_Merge_Fact_Invoice]
+    @JobRunID VARCHAR(36) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @ExecutionTime DATETIME2 = SYSUTCDATETIME();
+
+    BEGIN TRANSACTION;
+
+    BEGIN TRY
+        ----------------------------------------------------------------------
+        -- MERGE into fact.Invoice using UC_Fact_Invoice natural grain
+        ----------------------------------------------------------------------
+        MERGE INTO [fact].[Invoice] AS TARGET
+        USING [stg].[vw_Fact_Invoice] AS SOURCE
+            ON TARGET.[SourceSystem]  = SOURCE.[SourceSystem]
+           AND TARGET.[ProjectSID]    = SOURCE.[ProjectSID]
+           AND TARGET.[InvoiceNumber] = SOURCE.[InvoiceNumber]
+
+        -- UPDATE existing active fact record if metrics or references changed
+        WHEN MATCHED AND (
+               ISNULL(TARGET.[ClientSID], -1)              <> ISNULL(SOURCE.[ClientSID], -1)
+            OR ISNULL(TARGET.[TransactionCurrencySID], -1) <> ISNULL(SOURCE.[TransactionCurrencySID], -1)
+            OR ISNULL(TARGET.[InvoiceDateSID], -1)         <> ISNULL(SOURCE.[InvoiceDateSID], -1)
+            OR ISNULL(TARGET.[InvoiceDueDateSID], -1)      <> ISNULL(SOURCE.[InvoiceDueDateSID], -1)
+            OR ISNULL(TARGET.[InvoiceDescription], '')    <> ISNULL(SOURCE.[InvoiceDescription], '')
+            OR ISNULL(TARGET.[InvoiceBalance], -1)         <> ISNULL(SOURCE.[InvoiceBalance], -1)
+        )
+        THEN UPDATE SET
+            TARGET.[ClientSID]              = SOURCE.[ClientSID],
+            TARGET.[TransactionCurrencySID] = SOURCE.[TransactionCurrencySID],
+            TARGET.[InvoiceDateSID]         = SOURCE.[InvoiceDateSID],
+            TARGET.[InvoiceDueDateSID]      = SOURCE.[InvoiceDueDateSID],
+            TARGET.[InvoiceDescription]    = SOURCE.[InvoiceDescription],
+            TARGET.[InvoiceBalance]        = SOURCE.[InvoiceBalance],
+            TARGET.[ETL_UpdateDate]         = @ExecutionTime,
+            TARGET.[ETL_JobRunID]           = @JobRunID
+
+        -- INSERT new invoice fact records
+        WHEN NOT MATCHED THEN
+        INSERT (
+            [InvoiceNumber],
+            [ProjectSID],
+            [ClientSID],
+            [TransactionCurrencySID],
+            [InvoiceDateSID],
+            [InvoiceDueDateSID],
+            [InvoiceDescription],
+            [InvoiceBalance],
+            [SourceSystem],
+            [ETL_InsertDate],
+            [ETL_UpdateDate],
+            [ETL_JobRunID]
+        )
+        VALUES (
+            SOURCE.[InvoiceNumber],
+            SOURCE.[ProjectSID],
+            SOURCE.[ClientSID],
+            SOURCE.[TransactionCurrencySID],
+            SOURCE.[InvoiceDateSID],
+            SOURCE.[InvoiceDueDateSID],
+            SOURCE.[InvoiceDescription],
+            SOURCE.[InvoiceBalance],
             SOURCE.[SourceSystem],
             @ExecutionTime,
             @ExecutionTime,
