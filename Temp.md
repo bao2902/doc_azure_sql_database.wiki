@@ -198,58 +198,62 @@ WHERE [ETL_JobRunID] = 'failed_pipeline_run_guid';
 
 ## Entity-Relationship Diagram (Logical Schema)
 ```text
-                    +-----------------------+
-                    |      dim.People       |
-                    +-----------------------+
-                    | PK  PeopleSID (SCD2)  |
-                    |     EmployeeID        |
-                    |     DeltekEmployeeID  |<---------------+
-                    |     ValidFrom/ValidTo |                |
-                    +-----------------------+                |
-                       /    |   |   |    \                   |
- (ProjectDirector /   /     |   |   |     \ (BillerPeopleSID |
-  ProjectManager /   /      |   |   |      ServiceLineMgr /  |
-  ProposalManager)  /       |   |   |      TechDiscipline/   |
-                   /        |   |   |      ProjectAdmin)     |
-                  v         v   v   v                        |
-+-------------------------------------------------+          |
-|                   dim.Project                   |          |
-+-------------------------------------------------+          |
-| PK  ProjectSID                                  |          |
-|     ProjectClientSID / BillingClientSID         |          |
-|     ProjectDirectorPeopleSID                    |          |
-|     ProjectManagerPeopleSID                     |          |
-|     BillerPeopleSID                             |          |
-|     ServiceLineManagerPeopleSID                 |          |
-|     TechnicalDisciplineManagerPeopleSID         |          |
-|     ProjectAdministratorPeopleSID               |          |
-|     ProposalManagerPeopleSID                    |          |
-|     DeltekProjectID / ProjectName               |          |
-+-------------------------------------------------+          |
-   |   |   |                                                 |
-   |   |   +-------------------+                             |
-   |   +------------+          |                             |
-   |                |          |                             |
-   | (StartDateSID) |          | (ProjectSID)                |
-   |                | (EndDateSID)     |                     |
-   |                |          |       | (InvoiceDateSID)    |
-   v                v          v       v                     |
-+---------------------------------------------------+        |
-|                     dim.Date                      |        |
-+---------------------------------------------------+        |
-| PK  DateSID (YYYYMMDD)                            |        |
-|     Date / MonthName / Year / Quarter             |        |
-+---------------------------------------------------+        |
-                                                             |
-+---------------------------------------------------+        |
-|                    fact.Invoice                   |        |
-+---------------------------------------------------+        |
-| PK  InvoiceSID                                    |        |
-|     ProjectSID                                    |        |
-|     ClientSID                                     |        |
-|     TransactionCurrencySID --------------------------------+
-|     InvoiceBalance                                |
-+---------------------------------------------------+
+                       ┌──────────────────────────────┐
+                       │          dim.Date            │
+                       ├──────────────────────────────┤
+                       │ PK  DateSID (INT)            │
+                       │     FullDate                 │
+                       │     Year / Quarter / Month   │
+                       └──────────────┬───────────────┘
+                                      │
+           ┌──────────────────────────┴──────────────────────────┐
+           │ (StartDateSID,                                      │ (InvoiceDateSID,
+           │  EndDateSID,                                        │  InvoiceDueDateSID)
+           │  ContractDateSID)                                   │
+           ▼                                                     ▼
+┌─────────────────────────────────┐                    ┌──────────────────────────┐
+│           dim.Project           │                    │       fact.Invoice       │
+├─────────────────────────────────┤                    ├──────────────────────────┤
+│ PK  ProjectSID                  ├───────────────────►│ PK  InvoiceSID           │
+│ SK  SourceSystem,               │   (FK ProjectSID)  │ SK  SourceSystem,        │
+│     DeltekProjectID,            │                    │     ProjectSID,          │
+│     DeltekPhaseID,              │                    │     InvoiceNumber        │
+│     DeltekTaskID                │                    │ FK  ProjectSID           │
+│ FK  ProjectClientSID            │                    │ FK  ClientSID            │
+│ FK  BillingClientSID            │                    │ FK  TransactionCurrencySID◄──────┐
+│ FK  ProjectDirectorPeopleSID    │                    │ FK  InvoiceDateSID       │       │
+│ FK  ProjectManagerPeopleSID     │                    │ FK  InvoiceDueDateSID    │       │
+│ FK  BillerPeopleSID             │                    │     InvoiceDescription   │       │
+│ FK  ServiceLineManagerPeopleSID │                    │     InvoiceBalance       │       │
+│ FK  TechDisciplineManagerSID    │                    └────────────┬─────────────┘       │
+│ FK  ProjectAdminPeopleSID       │                                 │                     │
+│ FK  ProposalManagerPeopleSID    │                                 │                     │
+│ FK  StartDateSID                │                                 │                     │
+│ FK  EndDateSID                  │                                 │                     │
+│ FK  ContractDateSID             │                                 │                     │
+│     ProjectName                 │                                 │                     │
+└────────────────┬────────────────┘                                 │                     │
+                 │                                                  │                     │
+                 │ (7 Role-Playing Outriggers)                      │                     │
+                 ▼                                                  ▼                     │
+┌─────────────────────────────────┐                    ┌──────────────────┐               │
+│           dim.People            │                    │    dim.Client    │               │
+├─────────────────────────────────┤                    ├──────────────────┤               │
+│ PK  PeopleSID                   │                    │ PK  ClientSID    │◄──────────────┤
+│ NK  EmployeeID                  │                    │ NK  ClientID     │ (ProjectClientSID,
+│     FirstName, LastName, Email  │                    │     ClientName   │  BillingClientSID,
+│     JobTitle, Org Structure     │                    │     City, Country│  ClientSID)
+│     SCD2: ValidFrom, ValidTo    │                    └──────────────────┘               │
+│     SCD2: IsCurrent, IsDeleted  │                                                       │
+└─────────────────────────────────┘                                                       │
+                                                                                          │
+                                                       ┌──────────────────┐               │
+                                                       │   dim.Currency   │               │
+                                                       ├──────────────────┤               │
+                                                       │ PK  CurrencySID  ├───────────────┘
+                                                       │ NK  CurrencyCode │ (TransactionCurrencySID)
+                                                       │     CurrencyName │
+                                                       └──────────────────┘
 ```
 ## Create Raw Staging Tables
 
