@@ -713,24 +713,33 @@ GO
 
 ## Create PowerBI Reporting Views
 
-### pbi.vw_dim_client
+### pbi.vw_Dim_Client
 
 ```sql
-CREATE OR ALTER VIEW [pbi].[vw_dim_client] AS 
+CREATE OR ALTER VIEW [pbi].[vw_Dim_Client] AS
 SELECT 
-    [ClientSID]  AS [Client SID],
-    [ClientCode] AS [Client Code],
-    [ClientName] AS [Client Name],
-    [ClientType] AS [Client Type]
+    [ClientSID]          AS [Client SID],
+    [ClientID]           AS [Client ID],
+    [ClientCode]         AS [Client Code],
+    [ClientName]         AS [Client Name],
+    [ClientType]         AS [Client Type],
+    [ActiveStatus]       AS [Active Status],
+    [ExportInd]          AS [Export Indicator],
+    [CurrentStatus]      AS [Current Status],
+    [CurrencyCode]       AS [Currency Code],
+    [ClientInd]          AS [Client Indicator],
+    [VendorInd]          AS [Vendor Indicator],
+    [LinkedVendor]       AS [Linked Vendor],
+    [ClientParentID]     AS [Client Parent ID]
 FROM [dim].[Client]
-WHERE [IsDeleted] = 0; -- Excludes soft-deleted entities from Power BI reports automatically
+WHERE [IsDeleted] = 0;
 GO
 ```
 
-### pbi.vw_Currency
+### pbi.vw_Dim_Currency
 
 ```sql
-CREATE OR ALTER VIEW [pbi].[vw_Currency] AS
+CREATE OR ALTER VIEW [pbi].[vw_Dim_Currency] AS
 SELECT 
     [CurrencySID]  AS [Currency SID],
     [FromCurrency] AS [From Currency],
