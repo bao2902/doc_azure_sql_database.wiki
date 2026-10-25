@@ -376,6 +376,46 @@ CREATE TABLE [stg].[Sage_People](
 GO
 ```
 
+### stg.Vantage_Project
+```sql
+CREATE TABLE [stg].[Vantage_Project](
+    -- Composite Natural Keys (WBS1 = Project, WBS2 = Phase, WBS3 = Task)
+    [WBS1]                          [NVARCHAR](30)  NOT NULL, 
+    [WBS2]                          [NVARCHAR](30)  NOT NULL DEFAULT (''),
+    [WBS3]                          [NVARCHAR](30)  NOT NULL DEFAULT (''),
+    
+    -- Project Descriptive Attributes
+    [Name]                          [NVARCHAR](40)  NULL,
+    [LongName]                      [NVARCHAR](255) NULL,
+    
+    -- Client Foreign Keys
+    [ClientID]                      [NVARCHAR](32)  NULL,
+    [BillingClientID]               [NVARCHAR](32)  NULL,
+    
+    -- Personnel Key References (Deltek Employee Codes)
+    [Principal]                     [NVARCHAR](20)  NULL, -- Project Director
+    [ProjMgr]                       [NVARCHAR](20)  NULL, -- Project Manager
+    [Biller]                        [NVARCHAR](20)  NULL, -- Biller
+    [ProposalManager]               [NVARCHAR](20)  NULL, -- Proposal Manager
+    [ServiceLineManager]            [NVARCHAR](20)  NULL,
+    [TechnicalDisciplineManager]    [NVARCHAR](20)  NULL,
+    [ProjectAdministrator]          [NVARCHAR](20)  NULL,
+    
+    -- Project Lifecycle Dates
+    [StartDate]                     [DATETIME2](3)  NULL,
+    [EndDate]                       [DATETIME2](3)  NULL,
+    [ContractDate]                  [DATETIME2](3)  NULL,
+
+    -- Option A Quality Gate Constraint (Composite PK)
+    CONSTRAINT [PK_stg_Vantage_Project] PRIMARY KEY CLUSTERED (
+        [WBS1] ASC,
+        [WBS2] ASC,
+        [WBS3] ASC
+    )
+) ON [PRIMARY];
+GO
+```
+
 ## Create Preparation Staging Views
 
 ### stg.vw_Dim_Client
@@ -467,6 +507,69 @@ FULL OUTER JOIN [stg].[Sage_People] s
 GO
 ```
 
+### stg.vw_Dim_Project
+```sql
+CREATE OR ALTER VIEW [stg].[vw_Dim_Project] AS
+/************************************************************************************
+Project Staging View with Resolved Dimension SIDs
+Resolves foreign surrogate keys for People, Clients, and Dates.
+**************************************************************************************/
+SELECT
+    -- Business Keys & Composite Grain
+    UPPER(TRIM(p.[WBS1]))                                           AS [DeltekProjectID],
+    ISNULL(UPPER(TRIM(p.[WBS2])), '')                               AS [DeltekPhaseID],
+    ISNULL(UPPER(TRIM(p.[WBS3])), '')                               AS [DeltekTaskID],
+    
+    -- Descriptive Attributes
+    COALESCE(TRIM(p.[LongName]), TRIM(p.[Name]))                    AS [ProjectName],
+    
+    -- Resolved Client SIDs (Fallback to Unknown Key -1)
+    ISNULL(cli.[ClientSID], -1)                                     AS [ProjectClientSID],
+    ISNULL(bcli.[ClientSID], -1)                                    AS [BillingClientSID],
+    
+    -- Resolved Role-Playing People SIDs (Fallback to Unknown Key -1)
+    ISNULL(dir.[PeopleSID], -1)                                     AS [ProjectDirectorPeopleSID],
+    ISNULL(pm.[PeopleSID], -1)                                      AS [ProjectManagerPeopleSID],
+    ISNULL(bil.[PeopleSID], -1)                                     AS [BillerPeopleSID],
+    ISNULL(slm.[PeopleSID], -1)                                     AS [ServiceLineManagerPeopleSID],
+    ISNULL(tdm.[PeopleSID], -1)                                     AS [TechnicalDisciplineManagerPeopleSID],
+    ISNULL(pa.[PeopleSID], -1)                                      AS [ProjectAdministratorPeopleSID],
+    ISNULL(prop.[PeopleSID], -1)                                    AS [ProposalManagerPeopleSID],
+    
+    -- Resolved Role-Playing Date SIDs (Format YYYYMMDD, Fallback to -1)
+    ISNULL(CAST(CONVERT(VARCHAR(8), p.[StartDate], 112) AS INT), -1)    AS [StartDateSID],
+    ISNULL(CAST(CONVERT(VARCHAR(8), p.[EndDate], 112) AS INT), -1)      AS [EndDateSID],
+    ISNULL(CAST(CONVERT(VARCHAR(8), p.[ContractDate], 112) AS INT), -1) AS [ContractDateSID],
+    
+    -- Lineage
+    'Deltek'                                                        AS [SourceSystem]
+
+FROM [stg].[Vantage_Project] p
+
+-- Client Dimension Lookups
+LEFT JOIN [dim].[Client] cli 
+    ON UPPER(TRIM(p.[ClientID])) = cli.[ClientID] AND cli.[IsDeleted] = 0
+LEFT JOIN [dim].[Client] bcli 
+    ON UPPER(TRIM(p.[BillingClientID])) = bcli.[ClientID] AND bcli.[IsDeleted] = 0
+
+-- Role-Playing People Dimension Lookups (Current Active Record)
+LEFT JOIN [dim].[People] dir 
+    ON UPPER(TRIM(p.[Principal])) = dir.[EmployeeID] AND dir.[IsCurrent] = 1 AND dir.[IsDeleted] = 0
+LEFT JOIN [dim].[People] pm 
+    ON UPPER(TRIM(p.[ProjMgr])) = pm.[EmployeeID] AND pm.[IsCurrent] = 1 AND pm.[IsDeleted] = 0
+LEFT JOIN [dim].[People] bil 
+    ON UPPER(TRIM(p.[Biller])) = bil.[EmployeeID] AND bil.[IsCurrent] = 1 AND bil.[IsDeleted] = 0
+LEFT JOIN [dim].[People] slm 
+    ON UPPER(TRIM(p.[ServiceLineManager])) = slm.[EmployeeID] AND slm.[IsCurrent] = 1 AND slm.[IsDeleted] = 0
+LEFT JOIN [dim].[People] tdm 
+    ON UPPER(TRIM(p.[TechnicalDisciplineManager])) = tdm.[EmployeeID] AND tdm.[IsCurrent] = 1 AND tdm.[IsDeleted] = 0
+LEFT JOIN [dim].[People] pa 
+    ON UPPER(TRIM(p.[ProjectAdministrator])) = pa.[EmployeeID] AND pa.[IsCurrent] = 1 AND pa.[IsDeleted] = 0
+LEFT JOIN [dim].[People] prop 
+    ON UPPER(TRIM(p.[ProposalManager])) = prop.[EmployeeID] AND prop.[IsCurrent] = 1 AND prop.[IsDeleted] = 0;
+GO
+```
+
 ## Create Conformed Dimension Tables
 
 ### dim.Date
@@ -547,46 +650,6 @@ CREATE TABLE [dim].[Client] (
 GO
 ```
 
-### dim.Project
-
-**Create SCD Type 1 Conformed Dimension Table**
-```sql
-CREATE TABLE [dim].[Project] (
-    [ProjectSID]                           INT IDENTITY(1,1) NOT NULL,
-    [DeltekProjectID]                      NVARCHAR(30)      NOT NULL,
-    [DeltekTaskID]                         NVARCHAR(30)      NOT NULL,
-    [DeltekPhaseID]                        NVARCHAR(30)      NOT NULL,
-    [ProjectName]                          NVARCHAR(255)     NULL,
-    [ProjectClientSID]                     INT               NULL,
-    [BillingClientSID]                     INT               NULL,
-    
-    -- Role-Playing People Outriggers (References dim.People)
-    [ProjectDirectorPeopleSID]             INT               NULL,
-    [ProjectManagerPeopleSID]              INT               NULL,
-    [BillerPeopleSID]                      INT               NULL,
-    [ServiceLineManagerPeopleSID]          INT               NULL,
-    [TechnicalDisciplineManagerPeopleSID]  INT               NULL,
-    [ProjectAdministratorPeopleSID]        INT               NULL,
-    [ProposalManagerPeopleSID]             INT               NULL,
-    
-    -- Role-Playing Dates (References dim.Date)
-    [StartDateSID]                         INT               NULL,
-    [EndDateSID]                           INT               NULL,
-    [ContractDateSID]                      INT               NULL,
-    [IsDeleted]                            BIT               NOT NULL DEFAULT (0),
-    
-    -- ETL & Lineage Metadata
-    [SourceSystem]                         VARCHAR(30)       NOT NULL DEFAULT ('Deltek'),
-    [ETL_InsertDate]                       DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
-    [ETL_UpdateDate]                       DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
-    [ETL_JobRunID]                         VARCHAR(36)       NULL,
-    
-    CONSTRAINT [PK_Dim_Project] PRIMARY KEY CLUSTERED ([ProjectSID] ASC),
-    CONSTRAINT [UC_Dim_Project] UNIQUE NONCLUSTERED ([SourceSystem] ASC, [DeltekProjectID] ASC, [DeltekTaskID] ASC, [DeltekPhaseID] ASC)
-);
-GO
-```
-
 ### dim.People
 
 **Create SCD Type 2 Conformed Dimension Table**
@@ -647,6 +710,46 @@ CREATE TABLE [dim].[People](
         [PeopleSID] ASC
     )
 ) ON [PRIMARY];
+GO
+```
+
+### dim.Project
+
+**Create SCD Type 1 Conformed Dimension Table**
+```sql
+CREATE TABLE [dim].[Project] (
+    [ProjectSID]                           INT IDENTITY(1,1) NOT NULL,
+    [DeltekProjectID]                      NVARCHAR(30)      NOT NULL,
+    [DeltekPhaseID]                        NVARCHAR(30)      NOT NULL,
+    [DeltekTaskID]                         NVARCHAR(30)      NOT NULL,
+    [ProjectName]                          NVARCHAR(255)     NULL,
+    [ProjectClientSID]                     INT               NULL,
+    [BillingClientSID]                     INT               NULL,
+    
+    -- Role-Playing People Outriggers (References dim.People)
+    [ProjectDirectorPeopleSID]             INT               NULL,
+    [ProjectManagerPeopleSID]              INT               NULL,
+    [BillerPeopleSID]                      INT               NULL,
+    [ServiceLineManagerPeopleSID]          INT               NULL,
+    [TechnicalDisciplineManagerPeopleSID]  INT               NULL,
+    [ProjectAdministratorPeopleSID]        INT               NULL,
+    [ProposalManagerPeopleSID]             INT               NULL,
+    
+    -- Role-Playing Dates (References dim.Date)
+    [StartDateSID]                         INT               NULL,
+    [EndDateSID]                           INT               NULL,
+    [ContractDateSID]                      INT               NULL,
+    [IsDeleted]                            BIT               NOT NULL DEFAULT (0),
+    
+    -- ETL & Lineage Metadata
+    [SourceSystem]                         VARCHAR(30)       NOT NULL DEFAULT ('Deltek'),
+    [ETL_InsertDate]                       DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
+    [ETL_UpdateDate]                       DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
+    [ETL_JobRunID]                         VARCHAR(36)       NULL,
+    
+    CONSTRAINT [PK_Dim_Project] PRIMARY KEY CLUSTERED ([ProjectSID] ASC),
+    CONSTRAINT [UC_Dim_Project] UNIQUE NONCLUSTERED ([SourceSystem] ASC, [DeltekProjectID] ASC, [DeltekTaskID] ASC, [DeltekPhaseID] ASC)
+);
 GO
 ```
 
@@ -979,6 +1082,143 @@ BEGIN
            AND d.[IsCurrent] = 1 
            AND d.[IsDeleted] = 0
         WHERE d.[EmployeeID] IS NULL;
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF @@TRANCOUNT > 0
+            ROLLBACK TRANSACTION;
+
+        THROW;
+    END CATCH
+END;
+GO
+```
+
+### etl.usp_Merge_Dim_Project
+```sql
+CREATE OR ALTER PROCEDURE [etl].[usp_Merge_Dim_Project]
+    @JobRunID VARCHAR(36) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @ExecutionTime DATETIME2 = SYSUTCDATETIME();
+
+    BEGIN TRANSACTION;
+
+    BEGIN TRY
+        ----------------------------------------------------------------------
+        -- Step 1: Soft-Delete records no longer present in staging
+        ----------------------------------------------------------------------
+        UPDATE d
+        SET 
+            d.[IsDeleted]      = 1,
+            d.[ETL_UpdateDate] = @ExecutionTime,
+            d.[ETL_JobRunID]   = @JobRunID
+        FROM [dim].[Project] d
+        LEFT JOIN [stg].[vw_Dim_Project] s 
+            ON d.[SourceSystem]     = s.[SourceSystem]
+           AND d.[DeltekProjectID] = s.[DeltekProjectID]
+           AND d.[DeltekPhaseID]   = s.[DeltekPhaseID]
+           AND d.[DeltekTaskID]    = s.[DeltekTaskID]
+        WHERE d.[IsDeleted] = 0
+          AND s.[DeltekProjectID] IS NULL;
+
+        ----------------------------------------------------------------------
+        -- Step 2: MERGE (SCD Type 1 In-Place Update & Insert)
+        ----------------------------------------------------------------------
+        MERGE INTO [dim].[Project] AS TARGET
+        USING [stg].[vw_Dim_Project] AS SOURCE
+            ON TARGET.[SourceSystem]     = SOURCE.[SourceSystem]
+           AND TARGET.[DeltekProjectID] = SOURCE.[DeltekProjectID]
+           AND TARGET.[DeltekPhaseID]   = SOURCE.[DeltekPhaseID]
+           AND TARGET.[DeltekTaskID]    = SOURCE.[DeltekTaskID]
+
+        -- UPDATE existing active record in place if attributes or SIDs changed
+        WHEN MATCHED AND (
+               ISNULL(TARGET.[ProjectName], '')                          <> ISNULL(SOURCE.[ProjectName], '')
+            OR ISNULL(TARGET.[ProjectClientSID], -1)                     <> ISNULL(SOURCE.[ProjectClientSID], -1)
+            OR ISNULL(TARGET.[BillingClientSID], -1)                     <> ISNULL(SOURCE.[BillingClientSID], -1)
+            OR ISNULL(TARGET.[ProjectDirectorPeopleSID], -1)             <> ISNULL(SOURCE.[ProjectDirectorPeopleSID], -1)
+            OR ISNULL(TARGET.[ProjectManagerPeopleSID], -1)              <> ISNULL(SOURCE.[ProjectManagerPeopleSID], -1)
+            OR ISNULL(TARGET.[BillerPeopleSID], -1)                      <> ISNULL(SOURCE.[BillerPeopleSID], -1)
+            OR ISNULL(TARGET.[ServiceLineManagerPeopleSID], -1)          <> ISNULL(SOURCE.[ServiceLineManagerPeopleSID], -1)
+            OR ISNULL(TARGET.[TechnicalDisciplineManagerPeopleSID], -1)  <> ISNULL(SOURCE.[TechnicalDisciplineManagerPeopleSID], -1)
+            OR ISNULL(TARGET.[ProjectAdministratorPeopleSID], -1)        <> ISNULL(SOURCE.[ProjectAdministratorPeopleSID], -1)
+            OR ISNULL(TARGET.[ProposalManagerPeopleSID], -1)             <> ISNULL(SOURCE.[ProposalManagerPeopleSID], -1)
+            OR ISNULL(TARGET.[StartDateSID], -1)                         <> ISNULL(SOURCE.[StartDateSID], -1)
+            OR ISNULL(TARGET.[EndDateSID], -1)                           <> ISNULL(SOURCE.[EndDateSID], -1)
+            OR ISNULL(TARGET.[ContractDateSID], -1)                      <> ISNULL(SOURCE.[ContractDateSID], -1)
+            OR TARGET.[IsDeleted]                                        <> 0
+        )
+        THEN UPDATE SET
+            TARGET.[ProjectName]                          = SOURCE.[ProjectName],
+            TARGET.[ProjectClientSID]                     = SOURCE.[ProjectClientSID],
+            TARGET.[BillingClientSID]                     = SOURCE.[BillingClientSID],
+            TARGET.[ProjectDirectorPeopleSID]             = SOURCE.[ProjectDirectorPeopleSID],
+            TARGET.[ProjectManagerPeopleSID]              = SOURCE.[ProjectManagerPeopleSID],
+            TARGET.[BillerPeopleSID]                      = SOURCE.[BillerPeopleSID],
+            TARGET.[ServiceLineManagerPeopleSID]          = SOURCE.[ServiceLineManagerPeopleSID],
+            TARGET.[TechnicalDisciplineManagerPeopleSID]  = SOURCE.[TechnicalDisciplineManagerPeopleSID],
+            TARGET.[ProjectAdministratorPeopleSID]        = SOURCE.[ProjectAdministratorPeopleSID],
+            TARGET.[ProposalManagerPeopleSID]             = SOURCE.[ProposalManagerPeopleSID],
+            TARGET.[StartDateSID]                         = SOURCE.[StartDateSID],
+            TARGET.[EndDateSID]                           = SOURCE.[EndDateSID],
+            TARGET.[ContractDateSID]                      = SOURCE.[ContractDateSID],
+            TARGET.[IsDeleted]                            = 0,
+            TARGET.[ETL_UpdateDate]                       = @ExecutionTime,
+            TARGET.[ETL_JobRunID]                         = @JobRunID
+
+        -- INSERT new business key combination
+        WHEN NOT MATCHED THEN
+        INSERT (
+            [DeltekProjectID],
+            [DeltekPhaseID],
+            [DeltekTaskID],
+            [ProjectName],
+            [ProjectClientSID],
+            [BillingClientSID],
+            [ProjectDirectorPeopleSID],
+            [ProjectManagerPeopleSID],
+            [BillerPeopleSID],
+            [ServiceLineManagerPeopleSID],
+            [TechnicalDisciplineManagerPeopleSID],
+            [ProjectAdministratorPeopleSID],
+            [ProposalManagerPeopleSID],
+            [StartDateSID],
+            [EndDateSID],
+            [ContractDateSID],
+            [IsDeleted],
+            [SourceSystem],
+            [ETL_InsertDate],
+            [ETL_UpdateDate],
+            [ETL_JobRunID]
+        )
+        VALUES (
+            SOURCE.[DeltekProjectID],
+            SOURCE.[DeltekPhaseID],
+            SOURCE.[DeltekTaskID],
+            SOURCE.[ProjectName],
+            SOURCE.[ProjectClientSID],
+            SOURCE.[BillingClientSID],
+            SOURCE.[ProjectDirectorPeopleSID],
+            SOURCE.[ProjectManagerPeopleSID],
+            SOURCE.[BillerPeopleSID],
+            SOURCE.[ServiceLineManagerPeopleSID],
+            SOURCE.[TechnicalDisciplineManagerPeopleSID],
+            SOURCE.[ProjectAdministratorPeopleSID],
+            SOURCE.[ProposalManagerPeopleSID],
+            SOURCE.[StartDateSID],
+            SOURCE.[EndDateSID],
+            SOURCE.[ContractDateSID],
+            0,
+            SOURCE.[SourceSystem],
+            @ExecutionTime,
+            @ExecutionTime,
+            @JobRunID
+        );
 
         COMMIT TRANSACTION;
     END TRY
