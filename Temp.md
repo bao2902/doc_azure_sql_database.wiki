@@ -252,7 +252,9 @@ WHERE [ETL_JobRunID] = 'failed_pipeline_run_guid';
 +---------------------------------------------------+
 ```
 ## Create Raw Staging Tables
+
 ### stg.Vantage_Client
+
 ```sql
 IF OBJECT_ID('stg.Vantage_Client', 'U') IS NOT NULL
     DROP TABLE [stg].[Vantage_Client];
@@ -280,6 +282,7 @@ CREATE TABLE [stg].[Vantage_Client](
 GO
 ```
 ### stg.MasterData_Currency
+
 ```sql
 IF OBJECT_ID('stg.MasterData_Currency', 'U') IS NOT NULL
     DROP TABLE [stg].[MasterData_Currency];
@@ -298,6 +301,81 @@ CREATE TABLE [stg].[MasterData_Currency](
 ) ON [PRIMARY];
 GO
 ```
+
+### stg.Vantage_People
+```sql
+CREATE TABLE [stg].[Vantage_People](
+    -- Natural Key (Option A Quality Gate)
+    [Employee]               [NVARCHAR](50)  NOT NULL, 
+    
+    -- Identity & Demographics
+    [FirstName]              [NVARCHAR](50)  NULL,
+    [LastName]               [NVARCHAR](50)  NULL,
+    [PreferredName]          [NVARCHAR](50)  NULL,
+    [EMail]                  [NVARCHAR](100) NULL,
+    [Title]                  [NVARCHAR](100) NULL,
+    
+    -- Organization & Structure
+    [EmployeeCompany]        [NVARCHAR](50)  NULL,
+    [Region]                 [NVARCHAR](50)  NULL,
+    [Supervisor]             [NVARCHAR](50)  NULL,
+    
+    -- Lifecycle & Dates
+    [TerminationDate]        [DATETIME]      NULL,
+    
+    -- Financial Rates & Ratios
+    [JobCostRate]            [DECIMAL](19,4) NULL,
+    [PayRate]                [DECIMAL](19,4) NULL,
+    [UtilizationRatio]       [DECIMAL](19,4) NULL,
+
+    -- Quality Gate Constraint
+    CONSTRAINT [PK_stg_Vantage_People] PRIMARY KEY CLUSTERED (
+        [Employee] ASC
+    )
+) ON [PRIMARY];
+GO
+```
+
+### stg.Sage_People
+```sql
+CREATE TABLE [stg].[Sage_People](
+    -- Primary Key & Business Codes
+    [Employee ID]                                 [NVARCHAR](50)  NOT NULL,
+    [Deltek Employee Code]                        [NVARCHAR](50)  NULL,
+    
+    -- Identity & Demographics
+    [First Name]                                  [NVARCHAR](50)  NULL,
+    [Last Name]                                   [NVARCHAR](50)  NULL,
+    [Preferred Name]                              [NVARCHAR](50)  NULL,
+    [Gender]                                      [NVARCHAR](20)  NULL,
+    [Work Email Address]                          [NVARCHAR](100) NULL,
+    
+    -- Employment & Job Attributes
+    [Internal Job Title]                          [NVARCHAR](100) NULL,
+    [Employment Status]                           [NVARCHAR](50)  NULL,
+    [Employment Type]                             [NVARCHAR](50)  NULL,
+    [Current Employment: FTE]                     [NVARCHAR](20)  NULL,
+    
+    -- Organizational Breakdown
+    [Company]                                     [NVARCHAR](50)  NULL,
+    [Region]                                      [NVARCHAR](50)  NULL,
+    [Country]                                     [NVARCHAR](50)  NULL,
+    [Office]                                      [NVARCHAR](100) NULL,
+    [Technical Discipline]                        [NVARCHAR](100) NULL,
+    [Primary Service Line]                        [NVARCHAR](100) NULL,
+    
+    -- Lifecycle Dates (Stored as Raw Text for View Parsing)
+    [Start Date]                                  [NVARCHAR](30)  NULL,
+    [Termination Date]                            [NVARCHAR](30)  NULL,
+
+    -- Quality Gate Constraint
+    CONSTRAINT [PK_stg_Sage_People] PRIMARY KEY CLUSTERED (
+        [Employee ID] ASC
+    )
+) ON [PRIMARY];
+GO
+```
+
 ## Create Preparation Staging Views
 
 ### stg.vw_Dim_Client
@@ -329,6 +407,63 @@ SELECT
     UPPER(TRIM([ToCode]))                    AS [ToCode],
     TRY_CAST([PeriodRates] AS DECIMAL(18,6)) AS [PeriodRates]
 FROM [stg].[MasterData_Currency];
+GO
+```
+
+### stg.vw_Dim_People
+```sql
+CREATE OR ALTER VIEW [stg].[vw_Dim_People] AS
+/************************************************************************************
+Consolidated People Staging View
+Integrates stg.Vantage_People and stg.Sage_People into a unified staging stream
+matching the exact column layout of dim.People.
+**************************************************************************************/
+SELECT
+    -- Business Keys
+    COALESCE(UPPER(TRIM(s.[Deltek Employee Code])), UPPER(TRIM(v.[Employee]))) AS [EmployeeID],
+    UPPER(TRIM(s.[Employee ID]))                                               AS [SageEmployeeID],
+    UPPER(TRIM(v.[Supervisor]))                                                AS [SupervisorEmployeeID],
+    
+    -- Identity & Demographics
+    COALESCE(TRIM(s.[First Name]), TRIM(v.[FirstName]))                        AS [FirstName],
+    COALESCE(TRIM(s.[Last Name]), TRIM(v.[LastName]))                          AS [LastName],
+    COALESCE(TRIM(s.[Preferred Name]), TRIM(v.[PreferredName]), TRIM(v.[FirstName])) AS [PreferredName],
+    TRIM(s.[Gender])                                                           AS [Gender],
+    COALESCE(LOWER(TRIM(s.[Work Email Address])), LOWER(TRIM(v.[EMail])))       AS [Email],
+    
+    -- Employment & Job Attributes
+    COALESCE(TRIM(s.[Internal Job Title]), TRIM(v.[Title]))                    AS [JobTitle],
+    TRIM(s.[Employment Status])                                                AS [EmploymentStatus],
+    TRIM(s.[Employment Type])                                                  AS [EmploymentType],
+    TRY_CONVERT(DECIMAL(19,4), s.[Current Employment: FTE])                    AS [FTE],
+    
+    -- Organizational Structure
+    COALESCE(TRIM(s.[Company]), TRIM(v.[EmployeeCompany]))                     AS [CompanyCode],
+    COALESCE(TRIM(s.[Region]), TRIM(v.[Region]))                              AS [Region],
+    TRIM(s.[Country])                                                          AS [Country],
+    TRIM(s.[Office])                                                           AS [Office],
+    TRIM(s.[Technical Discipline])                                             AS [TechnicalDiscipline],
+    TRIM(s.[Primary Service Line])                                             AS [PrimaryServiceLine],
+    
+    -- Lifecycle Dates
+    TRY_CONVERT(DATE, s.[Start Date], 103)                                     AS [HireDate],
+    COALESCE(TRY_CONVERT(DATE, s.[Termination Date], 103), CAST(v.[TerminationDate] AS DATE)) AS [TerminationDate],
+    
+    -- Financial Rates & Utilization Metrics
+    v.[JobCostRate]                                                            AS [JobCostRate],
+    v.[PayRate]                                                                AS [PayRate],
+    v.[UtilizationRatio]                                                       AS [UtilizationRatio],
+    
+    -- System Lineage Origin
+    CASE 
+        WHEN v.[Employee] IS NOT NULL AND s.[Employee ID] IS NOT NULL THEN 'Vantagepoint + Sage'
+        WHEN v.[Employee] IS NOT NULL THEN 'Vantagepoint'
+        ELSE 'Sage HR'
+    END                                                                        AS [SourceSystem]
+
+FROM [stg].[Vantage_People] v
+FULL OUTER JOIN [stg].[Sage_People] s
+    ON UPPER(TRIM(v.[Employee])) = UPPER(TRIM(s.[Deltek Employee Code]));
 GO
 ```
 
@@ -698,6 +833,161 @@ BEGIN
             TARGET.[ETL_UpdateDate] = SYSUTCDATETIME(),
             TARGET.[ETL_JobRunID]   = @JobRunID;
 
+END;
+GO
+```
+
+### etl.usp_Merge_Dim_People
+```sql
+CREATE OR ALTER PROCEDURE [etl].[usp_Merge_Dim_People]
+    @JobRunID VARCHAR(36) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @ExecutionTime DATETIME2 = SYSUTCDATETIME();
+
+    BEGIN TRANSACTION;
+
+    BEGIN TRY
+        ----------------------------------------------------------------------
+        -- Step 1: Soft-Delete records in dim.People that no longer exist in staging
+        ----------------------------------------------------------------------
+        UPDATE d
+        SET 
+            d.[IsDeleted]      = 1,
+            d.[ETL_UpdateDate] = @ExecutionTime,
+            d.[ETL_JobRunID]   = @JobRunID
+        FROM [dim].[People] d
+        LEFT JOIN [stg].[vw_Dim_People] s 
+            ON d.[EmployeeID] = s.[EmployeeID]
+        WHERE d.[IsCurrent] = 1
+          AND d.[IsDeleted] = 0
+          AND s.[EmployeeID] IS NULL;
+
+        ----------------------------------------------------------------------
+        -- Step 2: Expire existing current records where SCD Type 2 attributes changed
+        ----------------------------------------------------------------------
+        UPDATE d
+        SET 
+            d.[ValidTo]        = @ExecutionTime,
+            d.[IsCurrent]      = 0,
+            d.[ETL_UpdateDate] = @ExecutionTime,
+            d.[ETL_JobRunID]   = @JobRunID
+        FROM [dim].[People] d
+        INNER JOIN [stg].[vw_Dim_People] s 
+            ON d.[EmployeeID] = s.[EmployeeID]
+        WHERE d.[IsCurrent] = 1
+          AND d.[IsDeleted] = 0
+          AND (
+                 ISNULL(d.[SageEmployeeID], '')       <> ISNULL(s.[SageEmployeeID], '')
+              OR ISNULL(d.[SupervisorEmployeeID], '') <> ISNULL(s.[SupervisorEmployeeID], '')
+              OR ISNULL(d.[FirstName], '')            <> ISNULL(s.[FirstName], '')
+              OR ISNULL(d.[LastName], '')             <> ISNULL(s.[LastName], '')
+              OR ISNULL(d.[PreferredName], '')        <> ISNULL(s.[PreferredName], '')
+              OR ISNULL(d.[Gender], '')               <> ISNULL(s.[Gender], '')
+              OR ISNULL(d.[Email], '')                <> ISNULL(s.[Email], '')
+              OR ISNULL(d.[JobTitle], '')             <> ISNULL(s.[JobTitle], '')
+              OR ISNULL(d.[EmploymentStatus], '')     <> ISNULL(s.[EmploymentStatus], '')
+              OR ISNULL(d.[EmploymentType], '')       <> ISNULL(s.[EmploymentType], '')
+              OR ISNULL(d.[FTE], -1)                  <> ISNULL(s.[FTE], -1)
+              OR ISNULL(d.[CompanyCode], '')          <> ISNULL(s.[CompanyCode], '')
+              OR ISNULL(d.[Region], '')               <> ISNULL(s.[Region], '')
+              OR ISNULL(d.[Country], '')              <> ISNULL(s.[Country], '')
+              OR ISNULL(d.[Office], '')               <> ISNULL(s.[Office], '')
+              OR ISNULL(d.[TechnicalDiscipline], '')  <> ISNULL(s.[TechnicalDiscipline], '')
+              OR ISNULL(d.[PrimaryServiceLine], '')   <> ISNULL(s.[PrimaryServiceLine], '')
+              OR ISNULL(d.[HireDate], '1900-01-01')   <> ISNULL(s.[HireDate], '1900-01-01')
+              OR ISNULL(d.[TerminationDate], '1900-01-01') <> ISNULL(s.[TerminationDate], '1900-01-01')
+              OR ISNULL(d.[JobCostRate], -1)          <> ISNULL(s.[JobCostRate], -1)
+              OR ISNULL(d.[PayRate], -1)              <> ISNULL(s.[PayRate], -1)
+              OR ISNULL(d.[UtilizationRatio], -1)     <> ISNULL(s.[UtilizationRatio], -1)
+          );
+
+        ----------------------------------------------------------------------
+        -- Step 3: Insert new versions (brand new keys or expired SCD Type 2 rows)
+        ----------------------------------------------------------------------
+        INSERT INTO [dim].[People] (
+            [EmployeeID],
+            [SageEmployeeID],
+            [SupervisorEmployeeID],
+            [FirstName],
+            [LastName],
+            [PreferredName],
+            [Gender],
+            [Email],
+            [JobTitle],
+            [EmploymentStatus],
+            [EmploymentType],
+            [FTE],
+            [CompanyCode],
+            [Region],
+            [Country],
+            [Office],
+            [TechnicalDiscipline],
+            [PrimaryServiceLine],
+            [HireDate],
+            [TerminationDate],
+            [JobCostRate],
+            [PayRate],
+            [UtilizationRatio],
+            [ValidFrom],
+            [ValidTo],
+            [IsCurrent],
+            [IsDeleted],
+            [SourceSystem],
+            [ETL_InsertDate],
+            [ETL_UpdateDate],
+            [ETL_JobRunID]
+        )
+        SELECT
+            s.[EmployeeID],
+            s.[SageEmployeeID],
+            s.[SupervisorEmployeeID],
+            s.[FirstName],
+            s.[LastName],
+            s.[PreferredName],
+            s.[Gender],
+            s.[Email],
+            s.[JobTitle],
+            s.[EmploymentStatus],
+            s.[EmploymentType],
+            s.[FTE],
+            s.[CompanyCode],
+            s.[Region],
+            s.[Country],
+            s.[Office],
+            s.[TechnicalDiscipline],
+            s.[PrimaryServiceLine],
+            s.[HireDate],
+            s.[TerminationDate],
+            s.[JobCostRate],
+            s.[PayRate],
+            s.[UtilizationRatio],
+            @ExecutionTime           AS [ValidFrom],
+            NULL                     AS [ValidTo],
+            1                        AS [IsCurrent],
+            0                        AS [IsDeleted],
+            s.[SourceSystem],
+            @ExecutionTime           AS [ETL_InsertDate],
+            @ExecutionTime           AS [ETL_UpdateDate],
+            @JobRunID                AS [ETL_JobRunID]
+        FROM [stg].[vw_Dim_People] s
+        LEFT JOIN [dim].[People] d 
+            ON s.[EmployeeID] = d.[EmployeeID] 
+           AND d.[IsCurrent] = 1 
+           AND d.[IsDeleted] = 0
+        WHERE d.[EmployeeID] IS NULL;
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF @@TRANCOUNT > 0
+            ROLLBACK TRANSACTION;
+
+        THROW;
+    END CATCH
 END;
 GO
 ```
