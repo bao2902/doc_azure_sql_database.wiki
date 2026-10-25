@@ -196,7 +196,8 @@ WHERE [ETL_JobRunID] = 'failed_pipeline_run_guid';
 
 # Create Azure SQL Data Warehouse
 
-## Entity-Relationship Diagram (Logical Schema)
+## Logical Entity-Relationship Diagram (Kimball Star Schema)
+
 ```text
                        ┌──────────────────────────────┐
                        │          dim.Date            │
@@ -255,6 +256,32 @@ WHERE [ETL_JobRunID] = 'failed_pipeline_run_guid';
                                                        │     CurrencyName │
                                                        └──────────────────┘
 ```
+
+## Data Warehouse Object Lineage Architecture
+
+```text
+[ RAW STAGING TABLES ]        [ PREPARATION STAGING VIEWS ]      [ CONFORMED DIM / FACT ]          [ POWER BI REPORTING VIEWS ]
+
+stg.Vantage_Client       ───► stg.vw_Dim_Client         ───► dim.Client (SCD1)          ───► pbi.vw_Dim_Client
+                                                                 ▲
+stg.MasterData_Currency  ───► stg.vw_Dim_Currency       ───► dim.Currency (SCD1)        ───► pbi.vw_Dim_Currency
+                                                                 ▲
+stg.Vantage_People       ───┐                                    │
+stg.Sage_People          ───┴►stg.vw_Dim_People         ───► dim.People (SCD2)          ───► pbi.vw_Dim_People
+                                                                 ▲
+stg.Vantage_Project      ───► stg.vw_Dim_Project        ───► dim.Project (SCD1)         ───► pbi.vw_Dim_Project
+                                                                 ▲
+stg.Vantage_Invoice      ───► stg.vw_Fact_Invoice       ───► fact.Invoice (Fact)        ───► pbi.vw_Fact_Invoice
+                                                                 ▲
+                                                                 │
+                                                      [ ETL MERGE PROCEDURES ]
+                                                      etl.usp_Merge_Dim_Client
+                                                      etl.usp_Merge_Dim_Currency
+                                                      etl.usp_Merge_Dim_People
+                                                      etl.usp_Merge_Dim_Project
+                                                      etl.usp_Merge_Fact_Invoice
+```
+
 ## Create Raw Staging Tables
 
 ### stg.Vantage_Client
