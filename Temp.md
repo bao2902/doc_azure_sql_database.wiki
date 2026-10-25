@@ -551,7 +551,7 @@ CREATE TABLE [fact].[Invoice] (
 GO
 ```
 
-## Create Merge Procedures
+## Create ETL Merge Procedures
 
 ### etl.usp_merge_dim_client
 
@@ -711,7 +711,7 @@ END;
 GO
 ```
 
-## Create Reporting Views
+## Create PowerBI Reporting Views
 
 ### pbi.vw_dim_client
 
@@ -724,6 +724,20 @@ SELECT
     [ClientType] AS [Client Type]
 FROM [dim].[Client]
 WHERE [IsDeleted] = 0; -- Excludes soft-deleted entities from Power BI reports automatically
+GO
+```
+
+### pbi.vw_Currency
+
+```sql
+CREATE OR ALTER VIEW [pbi].[vw_Currency] AS
+SELECT 
+    [CurrencySID]  AS [Currency SID],
+    [FromCurrency] AS [From Currency],
+    [ToCurrency]   AS [To Currency],
+    [PeriodRates]  AS [Exchange Rate]
+FROM [dim].[Currency]
+WHERE [IsDeleted] = 0;
 GO
 ```
 
