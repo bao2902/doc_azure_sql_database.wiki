@@ -249,6 +249,7 @@ WHERE [ETL_JobRunID] = 'failed_pipeline_run_guid';
 +---------------------------------------------------+
 ```
 ## Create Raw Staging Table
+### stg.Vantage_Client
 ```sql
 IF OBJECT_ID('stg.Vantage_Client', 'U') IS NOT NULL
     DROP TABLE [stg].[Vantage_Client];
@@ -274,7 +275,9 @@ CREATE TABLE [stg].[Vantage_Client](
     CONSTRAINT [PK_stg_Vantage_Client] PRIMARY KEY CLUSTERED ([ClientID] ASC)
 ) ON [PRIMARY];
 GO
-
+```
+### stg.MasterData_Currency
+```sql
 IF OBJECT_ID('stg.MasterData_Currency', 'U') IS NOT NULL
     DROP TABLE [stg].[MasterData_Currency];
 GO
@@ -293,6 +296,8 @@ CREATE TABLE [stg].[MasterData_Currency](
 GO
 ```
 ## Create Preparation View
+
+### stg.vw_Dim_Client
 ```sql
 CREATE OR ALTER VIEW [stg].[vw_Dim_Client] AS
 SELECT
@@ -312,7 +317,9 @@ SELECT
     [ModDate]            AS [ModDate]
 FROM [stg].[Vantage_Client];
 GO
-
+```
+### stg.vw_Dim_Currency
+```sql
 CREATE OR ALTER VIEW [stg].[vw_Dim_Currency] AS
 SELECT 
     UPPER(TRIM([FromCode]))                  AS [FromCurrency],
@@ -321,7 +328,9 @@ SELECT
 FROM [stg].[MasterData_Currency];
 GO
 ```
-## Create SCD Type 0 Conformed Dimension Table
+### dim.Date
+
+**Create SCD Type 0 Conformed Dimension Table**
 ```sql
 CREATE TABLE [dim].[Date] (
     [DateSID]           INT         NOT NULL, -- Smart Key: YYYYMMDD
@@ -367,7 +376,9 @@ CREATE TABLE [dim].[Currency](
 ) ON [PRIMARY];
 GO
 ```
-## Create SCD Type 1 Conformed Dimension Table
+### dim.Client
+
+**Create SCD Type 1 Conformed Dimension Table**
 ```sql
 CREATE TABLE [dim].[Client] (
     [ClientSID]      INT IDENTITY(1,1) NOT NULL,
@@ -389,7 +400,9 @@ CREATE TABLE [dim].[Client] (
     CONSTRAINT [UC_Dim_Client] UNIQUE NONCLUSTERED ([SourceSystem] ASC, [ClientID] ASC)
 );
 GO
-
+```
+### dim.Project
+```sql
 CREATE TABLE [dim].[Project] (
     [ProjectSID]                           INT IDENTITY(1,1) NOT NULL,
     [DeltekProjectID]                      NVARCHAR(30)      NOT NULL,
@@ -425,7 +438,9 @@ CREATE TABLE [dim].[Project] (
 );
 GO
 ```
-## Create SCD Type 2 Conformed Dimension Table
+### dim.People
+
+**Create SCD Type 2 Conformed Dimension Table**
 ```sql
 CREATE TABLE [dim].[People] (
     [PeopleSID]                INT IDENTITY(1,1) NOT NULL,
@@ -495,6 +510,7 @@ CREATE TABLE [dim].[People] (
 GO
 ```
 ## Create Transactional Fact Table
+### fact.Invoice
 ```sql
 CREATE TABLE [fact].[Invoice] (
     [InvoiceSID]             INT IDENTITY(1,1) NOT NULL,
@@ -519,7 +535,8 @@ CREATE TABLE [fact].[Invoice] (
 GO
 ```
 
-## Create Merge Procedure
+## Create Merge Procedures
+### etl.usp_merge_dim_client
 ```sql
 CREATE OR ALTER PROCEDURE [etl].[usp_merge_dim_client]
     @JobRunID VARCHAR(36) = NULL
@@ -613,7 +630,7 @@ BEGIN
 END;
 GO
 ```
-### usp_merge_dim_currency
+### etl.usp_merge_dim_currency
 ```sql
 CREATE OR ALTER PROCEDURE [etl].[usp_merge_dim_currency]
     @JobRunID VARCHAR(36) = NULL
@@ -675,6 +692,7 @@ GO
 ```
 
 ## Create Reporting View
+### pbi.vw_dim_client
 ```sql
 CREATE OR ALTER VIEW [pbi].[vw_dim_client] AS 
 SELECT 
