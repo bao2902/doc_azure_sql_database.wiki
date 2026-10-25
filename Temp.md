@@ -274,6 +274,23 @@ CREATE TABLE [stg].[Vantage_Client](
     CONSTRAINT [PK_stg_Vantage_Client] PRIMARY KEY CLUSTERED ([ClientID] ASC)
 ) ON [PRIMARY];
 GO
+
+IF OBJECT_ID('stg.MasterData_Currency', 'U') IS NOT NULL
+    DROP TABLE [stg].[MasterData_Currency];
+GO
+
+CREATE TABLE [stg].[MasterData_Currency](
+    [FromCode]    [VARCHAR](10) NOT NULL, -- Source Currency (e.g., 'EUR')
+    [ToCode]      [VARCHAR](10) NOT NULL, -- Target Currency (e.g., 'USD')
+    [PeriodRates] [VARCHAR](50) NULL,     -- Rate multiplier string (casted in view)
+    
+    -- Enforces uniqueness & Option A data quality gate on currency pair
+    CONSTRAINT [PK_stg_MasterData_Currency] PRIMARY KEY CLUSTERED (
+        [FromCode] ASC, 
+        [ToCode] ASC
+    )
+) ON [PRIMARY];
+GO
 ```
 ## Create Preparation View
 ```sql
@@ -294,6 +311,14 @@ SELECT
     [CreateDate]         AS [CreateDate],
     [ModDate]            AS [ModDate]
 FROM [stg].[Vantage_Client];
+GO
+
+CREATE OR ALTER VIEW [stg].[vw_Dim_Currency] AS
+SELECT 
+    UPPER(TRIM([FromCode]))                  AS [FromCurrency],
+    UPPER(TRIM([ToCode]))                    AS [ToCode],
+    TRY_CAST([PeriodRates] AS DECIMAL(18,6)) AS [PeriodRates]
+FROM [stg].[MasterData_Currency];
 GO
 ```
 ## Create SCD Type 0 Conformed Dimension Table
@@ -320,6 +345,28 @@ CREATE TABLE [dim].[Date] (
 );
 GO
 ```
+### dim.Currency
+```sql
+IF OBJECT_ID('dim.Currency', 'U') IS NOT NULL
+    DROP TABLE [dim].[Currency];
+GO
+
+CREATE TABLE [dim].[Currency](
+    [CurrencySID]    [INT] IDENTITY(1,1) NOT NULL,
+    [FromCurrency]   [VARCHAR](10)       NOT NULL,
+    [ToCurrency]     [VARCHAR](10)       NOT NULL,
+    [PeriodRates]    [DECIMAL](18, 6)    NULL,
+    [SourceSystem]   [VARCHAR](20)       NOT NULL,
+    [IsDeleted]      [BIT]               NOT NULL,
+    [ETL_InsertDate] [DATETIME2](7)      NOT NULL,
+    [ETL_UpdateDate] [DATETIME2](7)      NOT NULL,
+    [ETL_JobRunID]   [VARCHAR](36)       NULL,
+    
+    CONSTRAINT [PK_dim_Currency] PRIMARY KEY CLUSTERED ([CurrencySID] ASC),
+    CONSTRAINT [UQ_dim_Currency_Pair] UNIQUE ([FromCurrency], [ToCurrency], [SourceSystem])
+) ON [PRIMARY];
+GO
+```
 ## Create SCD Type 1 Conformed Dimension Table
 ```sql
 CREATE TABLE [dim].[Client] (
@@ -340,23 +387,6 @@ CREATE TABLE [dim].[Client] (
     
     CONSTRAINT [PK_Dim_Client] PRIMARY KEY CLUSTERED ([ClientSID] ASC),
     CONSTRAINT [UC_Dim_Client] UNIQUE NONCLUSTERED ([SourceSystem] ASC, [ClientID] ASC)
-);
-GO
-
-CREATE TABLE [dim].[Currency] (
-    [CurrencySID]    INT IDENTITY(1,1) NOT NULL,
-    [Value]          NVARCHAR(3)       NOT NULL, -- ISO Code (USD, EUR)
-    [Symbol]         NVARCHAR(10)      NULL,     -- Symbol ($, €)
-    [IsDeleted]      BIT               NOT NULL DEFAULT (0),
-    
-    -- ETL & Lineage Metadata
-    [SourceSystem]   VARCHAR(30)       NOT NULL DEFAULT ('MasterData'),
-    [ETL_InsertDate] DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
-    [ETL_UpdateDate] DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
-    [ETL_JobRunID]   VARCHAR(36)       NULL,
-    
-    CONSTRAINT [PK_Dim_Currency] PRIMARY KEY CLUSTERED ([CurrencySID] ASC),
-    CONSTRAINT [UC_Dim_Currency] UNIQUE NONCLUSTERED ([Value] ASC)
 );
 GO
 
@@ -575,6 +605,66 @@ BEGIN
 
     -- 3. SOFT-DELETE REMOVED SOURCE RECORDS
     WHEN NOT MATCHED BY SOURCE AND TARGET.[SourceSystem] = 'Deltek' AND TARGET.[IsDeleted] = 0 THEN
+        UPDATE SET 
+            TARGET.[IsDeleted]      = 1,
+            TARGET.[ETL_UpdateDate] = SYSUTCDATETIME(),
+            TARGET.[ETL_JobRunID]   = @JobRunID;
+
+END;
+GO
+```
+### usp_merge_dim_currency
+```sql
+CREATE OR ALTER PROCEDURE [etl].[usp_merge_dim_currency]
+    @JobRunID VARCHAR(36) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    MERGE INTO [dim].[Currency] WITH (HOLDLOCK) AS TARGET
+    USING [stg].[vw_Dim_Currency] AS SOURCE
+    ON (
+        TARGET.[FromCurrency] = SOURCE.[FromCurrency] 
+    AND TARGET.[ToCurrency]   = SOURCE.[ToCurrency]
+    AND TARGET.[SourceSystem] = 'MasterData'
+    )
+
+    -- 1. UPDATE MATCHED RECORDS (SCD Type 1)
+    WHEN MATCHED AND (
+        ISNULL(TARGET.[PeriodRates], 0) <> ISNULL(SOURCE.[PeriodRates], 0)
+     OR TARGET.[IsDeleted]              = 1
+    ) 
+    THEN UPDATE SET 
+        TARGET.[PeriodRates]    = SOURCE.[PeriodRates],
+        TARGET.[IsDeleted]      = 0,
+        TARGET.[ETL_UpdateDate] = SYSUTCDATETIME(),
+        TARGET.[ETL_JobRunID]   = @JobRunID
+
+    -- 2. INSERT NEW RECORDS
+    WHEN NOT MATCHED BY TARGET THEN 
+        INSERT (
+            [FromCurrency],
+            [ToCurrency],
+            [PeriodRates],
+            [SourceSystem],
+            [IsDeleted],
+            [ETL_InsertDate],
+            [ETL_UpdateDate],
+            [ETL_JobRunID]
+        ) 
+        VALUES (
+            SOURCE.[FromCurrency],
+            SOURCE.[ToCurrency],
+            SOURCE.[PeriodRates],
+            'MasterData',
+            0,
+            SYSUTCDATETIME(),
+            SYSUTCDATETIME(),
+            @JobRunID
+        )
+
+    -- 3. SOFT-DELETE REMOVED SOURCE RECORDS
+    WHEN NOT MATCHED BY SOURCE AND TARGET.[SourceSystem] = 'MasterData' AND TARGET.[IsDeleted] = 0 THEN
         UPDATE SET 
             TARGET.[IsDeleted]      = 1,
             TARGET.[ETL_UpdateDate] = SYSUTCDATETIME(),
