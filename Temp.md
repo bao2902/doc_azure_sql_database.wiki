@@ -248,7 +248,7 @@ WHERE [ETL_JobRunID] = 'failed_pipeline_run_guid';
 |     InvoiceBalance                                |
 +---------------------------------------------------+
 ```
-## Create Raw Staging Table
+## Create Raw Staging Tables
 ### stg.Vantage_Client
 ```sql
 IF OBJECT_ID('stg.Vantage_Client', 'U') IS NOT NULL
@@ -295,7 +295,7 @@ CREATE TABLE [stg].[MasterData_Currency](
 ) ON [PRIMARY];
 GO
 ```
-## Create Preparation View
+## Create Preparation Views
 
 ### stg.vw_Dim_Client
 ```sql
@@ -328,6 +328,9 @@ SELECT
 FROM [stg].[MasterData_Currency];
 GO
 ```
+
+## Create Conformed Dimension Tables
+
 ### dim.Date
 
 **Create SCD Type 0 Conformed Dimension Table**
@@ -354,7 +357,10 @@ CREATE TABLE [dim].[Date] (
 );
 GO
 ```
+
 ### dim.Currency
+
+**Create SCD Type 1 Conformed Dimension Table**
 ```sql
 IF OBJECT_ID('dim.Currency', 'U') IS NOT NULL
     DROP TABLE [dim].[Currency];
@@ -376,6 +382,7 @@ CREATE TABLE [dim].[Currency](
 ) ON [PRIMARY];
 GO
 ```
+
 ### dim.Client
 
 **Create SCD Type 1 Conformed Dimension Table**
@@ -401,7 +408,10 @@ CREATE TABLE [dim].[Client] (
 );
 GO
 ```
+
 ### dim.Project
+
+**Create SCD Type 1 Conformed Dimension Table**
 ```sql
 CREATE TABLE [dim].[Project] (
     [ProjectSID]                           INT IDENTITY(1,1) NOT NULL,
@@ -438,6 +448,7 @@ CREATE TABLE [dim].[Project] (
 );
 GO
 ```
+
 ### dim.People
 
 **Create SCD Type 2 Conformed Dimension Table**
@@ -509,7 +520,9 @@ CREATE TABLE [dim].[People] (
 );
 GO
 ```
+
 ## Create Transactional Fact Table
+
 ### fact.Invoice
 ```sql
 CREATE TABLE [fact].[Invoice] (
@@ -536,7 +549,9 @@ GO
 ```
 
 ## Create Merge Procedures
+
 ### etl.usp_merge_dim_client
+
 ```sql
 CREATE OR ALTER PROCEDURE [etl].[usp_merge_dim_client]
     @JobRunID VARCHAR(36) = NULL
@@ -630,7 +645,9 @@ BEGIN
 END;
 GO
 ```
+
 ### etl.usp_merge_dim_currency
+
 ```sql
 CREATE OR ALTER PROCEDURE [etl].[usp_merge_dim_currency]
     @JobRunID VARCHAR(36) = NULL
@@ -691,8 +708,10 @@ END;
 GO
 ```
 
-## Create Reporting View
+## Create Reporting Views
+
 ### pbi.vw_dim_client
+
 ```sql
 CREATE OR ALTER VIEW [pbi].[vw_dim_client] AS 
 SELECT 
