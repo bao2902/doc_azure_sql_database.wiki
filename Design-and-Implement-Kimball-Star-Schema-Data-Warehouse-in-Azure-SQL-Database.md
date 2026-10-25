@@ -281,7 +281,7 @@ DELETE FROM [fact].[Invoice]
 WHERE [ETL_JobRunID] = 'failed_pipeline_run_guid';
 ```
 
-# Design and Implement Data Warehouse in Azure SQL Database
+# Design and Implement Kimball Star Schema Data Warehouse in Azure SQL Database
 
 ## Create Raw Staging Tables
 
