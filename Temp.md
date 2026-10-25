@@ -553,10 +553,10 @@ GO
 
 ## Create ETL Merge Procedures
 
-### etl.usp_merge_dim_client
+### etl.usp_Merge_Dim_Client
 
 ```sql
-CREATE OR ALTER PROCEDURE [etl].[usp_merge_dim_client]
+CREATE OR ALTER PROCEDURE [etl].[usp_Merge_Dim_Client]
     @JobRunID VARCHAR(36) = NULL
 AS
 BEGIN
@@ -649,10 +649,10 @@ END;
 GO
 ```
 
-### etl.usp_merge_dim_currency
+### etl.usp_merge_Dim_Currency
 
 ```sql
-CREATE OR ALTER PROCEDURE [etl].[usp_merge_dim_currency]
+CREATE OR ALTER PROCEDURE [etl].[usp_merge_Dim_Currency]
     @JobRunID VARCHAR(36) = NULL
 AS
 BEGIN
