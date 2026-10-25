@@ -456,71 +456,62 @@ GO
 
 **Create SCD Type 2 Conformed Dimension Table**
 ```sql
-CREATE TABLE [dim].[People] (
-    [PeopleSID]                INT IDENTITY(1,1) NOT NULL,
-    [EmployeeID]               VARCHAR(50)       NOT NULL, -- Business Key
-    [FirstName]                NVARCHAR(100)     NULL,
-    [LastName]                 NVARCHAR(100)     NULL,
-    [PreferredName]            NVARCHAR(50)      NULL,
-    [Gender]                   VARCHAR(20)       NULL,
-    [JobTitle]                 NVARCHAR(100)     NULL,
-    [EmploymentStatus]         NVARCHAR(50)      NULL,
-    [ContractType]             NVARCHAR(50)      NULL,
-    [EmploymentType]           NVARCHAR(50)      NULL,
-    [FTE]                      DECIMAL(5,2)      NULL,
-    [HoursPerWeek]             DECIMAL(19,4)     NULL,
-    [Grade]                    NVARCHAR(50)      NULL,
+CREATE TABLE [dim].[People](
+    -- Kimball Surrogate Key
+    [PeopleSID]              [INT] IDENTITY(1,1) NOT NULL,
     
-    -- Dates & Retention
-    [StartDate]                DATE              NULL,
-    [TerminationDate]          DATE              NULL,
-    [LastWorkingDate]          DATE              NULL,
-    [ContinuousServiceDate]    DATE              NULL,
-    [ServiceYears]             INT               NULL,
-    [RegrettedNonRegretted]    NVARCHAR(50)      NULL,
-    [TerminationReason]        NVARCHAR(MAX)     NULL,
-    [ProbationStatus]          NVARCHAR(50)      NULL,
-    [ProbationEndDate]         DATE              NULL,
+    -- Business Keys
+    [EmployeeID]             [NVARCHAR](50)      NOT NULL,
+    [SageEmployeeID]         [NVARCHAR](50)      NULL,
+    [SupervisorEmployeeID]   [NVARCHAR](50)      NULL,
     
-    -- Organizational & Geography
-    [Country]                  NVARCHAR(100)     NULL,
-    [Region]                   NVARCHAR(100)     NULL,
-    [Office]                   NVARCHAR(100)     NULL,
-    [ProfitCentre]             NVARCHAR(100)     NULL,
-    [TechnicalDiscipline]      NVARCHAR(100)     NULL,
-    [PrimaryServiceLine]       NVARCHAR(100)     NULL,
-    [CompanyCode]              NVARCHAR(50)      NULL,
+    -- Identity & Demographics
+    [FirstName]              [NVARCHAR](50)      NULL,
+    [LastName]               [NVARCHAR](50)      NULL,
+    [PreferredName]          [NVARCHAR](50)      NULL,
+    [Gender]                 [NVARCHAR](20)      NULL,
+    [Email]                  [NVARCHAR](100)     NULL,
     
-    -- System Identifiers & Cross-System Mapping
-    [DeltekEmployeeID]         NVARCHAR(50)      NULL, -- ERP Integration Key
-    [DeltekManagerID]          NVARCHAR(50)      NULL,
-    [LineManager]              NVARCHAR(100)     NULL,
-    [ManagerEmployeeID]        NVARCHAR(50)      NULL,
-    [FederationID]             NVARCHAR(100)     NULL,
-    [FederationIDIT]           NVARCHAR(100)     NULL,
-    [WorkEmailAddress]         NVARCHAR(255)     NULL,
-    [AcquisitionCompanyName]   NVARCHAR(100)     NULL,
-    [AcquiredDate]             DATE              NULL,
-    [SalaryCurrency]           NVARCHAR(10)      NULL,
-    [SalaryEffectiveFrom]      DATE              NULL,
-    [Period]                   NVARCHAR(30)      NULL,
-    [FileName]                 NVARCHAR(255)     NULL,
-    [ActiveDirectoryPeopleSID] INT               NULL,
-
+    -- Employment & Job Attributes
+    [JobTitle]               [NVARCHAR](100)     NULL,
+    [EmploymentStatus]       [NVARCHAR](50)      NULL,
+    [EmploymentType]         [NVARCHAR](50)      NULL,
+    [FTE]                    [DECIMAL](19,4)     NULL,
+    
+    -- Organizational Structure
+    [CompanyCode]            [NVARCHAR](50)      NULL,
+    [Region]                 [NVARCHAR](50)      NULL,
+    [Country]                [NVARCHAR](50)      NULL,
+    [Office]                 [NVARCHAR](100)     NULL,
+    [TechnicalDiscipline]    [NVARCHAR](100)     NULL,
+    [PrimaryServiceLine]     [NVARCHAR](100)     NULL,
+    
+    -- Lifecycle Dates
+    [HireDate]               [DATE]              NULL,
+    [TerminationDate]        [DATE]              NULL,
+    
+    -- Financial Rates & Utilization Metrics
+    [JobCostRate]            [DECIMAL](19,4)     NULL,
+    [PayRate]                [DECIMAL](19,4)     NULL,
+    [UtilizationRatio]       [DECIMAL](19,4)     NULL,
+    
     -- SCD Type 2 Range Columns
-    [ValidFrom]                DATETIME2         NOT NULL,
-    [ValidTo]                  DATETIME2         NULL,
-    [IsDeleted]                BIT               NOT NULL DEFAULT (0),
+    [ValidFrom]              [DATETIME2]         NOT NULL,
+    [ValidTo]                [DATETIME2]         NULL,
+    [IsCurrent]              [BIT]               NOT NULL DEFAULT (1),
+    [IsDeleted]              [BIT]               NOT NULL DEFAULT (0),
     
     -- ETL & Lineage Metadata
-    [SourceSystem]             VARCHAR(30)       NOT NULL DEFAULT ('PeopleHR'),
-    [ETL_InsertDate]           DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
-    [ETL_UpdateDate]           DATETIME2         NOT NULL DEFAULT (SYSUTCDATETIME()),
-    [ETL_JobRunID]             VARCHAR(36)       NULL,
+    [SourceSystem]           [VARCHAR](30)       NOT NULL DEFAULT ('PeopleHR'),
+    [ETL_InsertDate]         [DATETIME2]         NOT NULL DEFAULT (SYSUTCDATETIME()),
+    [ETL_UpdateDate]         [DATETIME2]         NOT NULL DEFAULT (SYSUTCDATETIME()),
+    [ETL_JobRunID]           [VARCHAR](36)       NULL,
 
-    CONSTRAINT [PK_Dim_People] PRIMARY KEY CLUSTERED ([PeopleSID] ASC),
-    CONSTRAINT [UC_Dim_People] UNIQUE NONCLUSTERED ([SourceSystem] ASC, [EmployeeID] ASC, [ValidFrom] ASC)
-);
+    -- Primary Key Constraint
+    CONSTRAINT [PK_dim_People] PRIMARY KEY CLUSTERED (
+        [PeopleSID] ASC
+    )
+) ON [PRIMARY];
 GO
 ```
 
