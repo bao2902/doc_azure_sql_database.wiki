@@ -194,7 +194,7 @@ DELETE FROM [fact].[Invoice]
 WHERE [ETL_JobRunID] = 'failed_pipeline_run_guid';
 ```
 
-# Create Azure SQL Data Warehouse
+# Design and Implement Data Warehouse in Azure SQL Database
 
 ## Logical Entity-Relationship Diagram (Kimball Star Schema)
 
