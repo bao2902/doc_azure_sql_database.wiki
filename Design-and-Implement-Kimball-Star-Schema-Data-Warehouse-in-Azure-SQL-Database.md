@@ -1,133 +1,5 @@
 # Architecture
 
-## File Structure
-
-```text
-azure_sql_database/
-├── StoredProcedures/
-│   └── etl/
-│       ├── usp_Merge_Dim_Client.sql       # Idempotent MERGE procedure performing SCD Type 1 updates and soft-delete logic for client master data.
-│       ├── usp_Merge_Dim_Currency.sql     # Idempotent MERGE procedure managing currency exchange rates in the conformed currency dimension.
-│       ├── usp_Merge_Dim_People.sql       # Stored procedure implementing SCD Type 2 logic (versioning rows via ValidFrom/ValidTo) for employee records.
-│       ├── usp_Merge_Dim_Project.sql      # Stored procedure performing SCD Type 1 updates for project attributes and resolving outrigger keys.
-│       └── usp_Merge_Fact_Invoice.sql     # Stored procedure loading transactional billing facts into fact.Invoice using composite business key matching.
-├── Tables/
-│   ├── dim/
-│   │   ├── Client.sql                     # SCD Type 1 dimension table storing standardized client metadata (Client Code, Name, Parent Client ID).
-│   │   ├── Currency.sql                   # SCD Type 1 dimension table storing ISO currency pairs and period exchange rates.
-│   │   ├── Date.sql                       # SCD Type 0 static calendar dimension populated with YYYYMMDD integer smart keys and time attributes.
-│   │   ├── People.sql                     # SCD Type 2 dimension table tracking historical demographic and organizational changes for employees.
-│   │   └── Project.sql                    # SCD Type 1 dimension table storing project, phase, and task hierarchies alongside role-playing outrigger keys.
-│   ├── fact/
-│   │   └── Invoice.sql                    # Central transactional fact table recording financial billing activity, foreign surrogate keys, and balances.
-│   └── stg/
-│       ├── MasterData_Currency.sql        # Staging landing table for raw exchange rate reference data.
-│       ├── Sage_People.sql                # Staging landing table for raw employee HR data ingested from Sage HR.
-│       ├── Vantage_Client.sql             # Staging landing table for raw client records from Deltek Vantagepoint.
-│       ├── Vantage_Invoice.sql            # Staging landing table for raw invoice and billing transactions from Deltek Vantagepoint.
-│       ├── Vantage_People.sql             # Staging landing table for raw employee financial and rate data from Deltek Vantagepoint.
-│       └── Vantage_Project.sql            # Staging landing table for raw project Work Breakdown Structure (WBS) data from Deltek Vantagepoint.
-└── Views/
-    ├── pbi/
-    │   ├── vw_Dim_Client.sql              # Exposes active non-deleted clients (IsDeleted = 0) with business-friendly column headers for Power BI.
-    │   ├── vw_Dim_Currency.sql            # Exposes active currency reference data for reporting relationships.
-    │   ├── vw_Dim_People.sql              # Exposes active current employee records (IsCurrent = 1 and IsDeleted = 0) with formatted full names.
-    │   ├── vw_Dim_Project.sql             # Exposes non-deleted projects and role-playing outrigger keys ready for Power BI star schema relationships.
-    │   └── vw_Fact_Invoice.sql            # Exposes transactional invoice facts and measure attributes for Power BI report modeling.
-    └── stg/
-        ├── vw_Dim_Client.sql              # Cleanses and standardizes raw client records prior to merging into dim.Client.
-        ├── vw_Dim_Currency.sql            # Extracts unique ISO currency pairs and reformats period rates for dim.Currency.
-        ├── vw_Dim_People.sql              # Merges and deduplicates raw Sage HR and Deltek Vantagepoint employee data into a unified staging stream.
-        ├── vw_Dim_Project.sql             # Resolves surrogate keys (SIDs) for clients, active SCD2 people outriggers, and dates for project loading.
-        └── vw_Fact_Invoice.sql            # Resolves foreign surrogate keys (ProjectSID, ClientSID, CurrencySID, DateSIDs) for invoice fact ingestion.
-```
-
-## Logical Entity-Relationship Diagram (Kimball Star Schema)
-
-```text
-                       ┌──────────────────────────────┐
-                       │          dim.Date            │
-                       ├──────────────────────────────┤
-                       │ PK  DateSID (INT)            │
-                       │     FullDate                 │
-                       │     Year / Quarter / Month   │
-                       └──────────────┬───────────────┘
-                                      │
-           ┌──────────────────────────┴──────────────────────────┐
-           │ (StartDateSID,                                      │ (InvoiceDateSID,
-           │  EndDateSID,                                        │  InvoiceDueDateSID)
-           │  ContractDateSID)                                   │
-           ▼                                                     ▼
-┌─────────────────────────────────┐                    ┌──────────────────────────┐
-│           dim.Project           │                    │       fact.Invoice       │
-├─────────────────────────────────┤                    ├──────────────────────────┤
-│ PK  ProjectSID                  ├───────────────────►│ PK  InvoiceSID           │
-│ SK  SourceSystem,               │   (FK ProjectSID)  │ SK  SourceSystem,        │
-│     DeltekProjectID,            │                    │     ProjectSID,          │
-│     DeltekPhaseID,              │                    │     InvoiceNumber        │
-│     DeltekTaskID                │                    │ FK  ProjectSID           │
-│ FK  ProjectClientSID            │                    │ FK  ClientSID            │
-│ FK  BillingClientSID            │                    │ FK  TransactionCurrencySID◄──────┐
-│ FK  ProjectDirectorPeopleSID    │                    │ FK  InvoiceDateSID       │       │
-│ FK  ProjectManagerPeopleSID     │                    │ FK  InvoiceDueDateSID    │       │
-│ FK  BillerPeopleSID             │                    │     InvoiceDescription   │       │
-│ FK  ServiceLineManagerPeopleSID │                    │     InvoiceBalance       │       │
-│ FK  TechDisciplineManagerSID    │                    └────────────┬─────────────┘       │
-│ FK  ProjectAdminPeopleSID       │                                 │                     │
-│ FK  ProposalManagerPeopleSID    │                                 │                     │
-│ FK  StartDateSID                │                                 │                     │
-│ FK  EndDateSID                  │                                 │                     │
-│ FK  ContractDateSID             │                                 │                     │
-│     ProjectName                 │                                 │                     │
-└────────────────┬────────────────┘                                 │                     │
-                 │                                                  │                     │
-                 │ (7 Role-Playing Outriggers)                      │                     │
-                 ▼                                                  ▼                     │
-┌─────────────────────────────────┐                    ┌──────────────────┐               │
-│           dim.People            │                    │    dim.Client    │               │
-├─────────────────────────────────┤                    ├──────────────────┤               │
-│ PK  PeopleSID                   │                    │ PK  ClientSID    │◄──────────────┤
-│ NK  EmployeeID                  │                    │ NK  ClientID     │ (ProjectClientSID,
-│     FirstName, LastName, Email  │                    │     ClientName   │  BillingClientSID,
-│     JobTitle, Org Structure     │                    │     City, Country│  ClientSID)
-│     SCD2: ValidFrom, ValidTo    │                    └──────────────────┘               │
-│     SCD2: IsCurrent, IsDeleted  │                                                       │
-└─────────────────────────────────┘                                                       │
-                                                                                          │
-                                                       ┌──────────────────┐               │
-                                                       │   dim.Currency   │               │
-                                                       ├──────────────────┤               │
-                                                       │ PK  CurrencySID  ├───────────────┘
-                                                       │ NK  CurrencyCode │ (TransactionCurrencySID)
-                                                       │     CurrencyName │
-                                                       └──────────────────┘
-```
-
-## Data Warehouse Object Lineage Architecture
-
-```text
-[ RAW STAGING TABLES ]        [ PREPARATION STAGING VIEWS ]      [ CONFORMED DIM / FACT ]          [ POWER BI REPORTING VIEWS ]
-
-stg.Vantage_Client       ───► stg.vw_Dim_Client         ───► dim.Client (SCD1)          ───► pbi.vw_Dim_Client
-                                                                 ▲
-stg.MasterData_Currency  ───► stg.vw_Dim_Currency       ───► dim.Currency (SCD1)        ───► pbi.vw_Dim_Currency
-                                                                 ▲
-stg.Vantage_People       ───┐                                    │
-stg.Sage_People          ───┴►stg.vw_Dim_People         ───► dim.People (SCD2)          ───► pbi.vw_Dim_People
-                                                                 ▲
-stg.Vantage_Project      ───► stg.vw_Dim_Project        ───► dim.Project (SCD1)         ───► pbi.vw_Dim_Project
-                                                                 ▲
-stg.Vantage_Invoice      ───► stg.vw_Fact_Invoice       ───► fact.Invoice (Fact)        ───► pbi.vw_Fact_Invoice
-                                                                 ▲
-                                                                 │
-                                                      [ ETL MERGE PROCEDURES ]
-                                                      etl.usp_Merge_Dim_Client
-                                                      etl.usp_Merge_Dim_Currency
-                                                      etl.usp_Merge_Dim_People
-                                                      etl.usp_Merge_Dim_Project
-                                                      etl.usp_Merge_Fact_Invoice
-```
-
 # Concepts
 
 ## Kimball
@@ -324,6 +196,135 @@ WHERE [ETL_JobRunID] = 'failed_pipeline_run_guid';
 ```
 
 # Design and Implement Kimball Star Schema Data Warehouse in Azure SQL Database
+
+
+## File Structure
+
+```text
+azure_sql_database/
+├── StoredProcedures/
+│   └── etl/
+│       ├── usp_Merge_Dim_Client.sql       # Idempotent MERGE procedure performing SCD Type 1 updates and soft-delete logic for client master data.
+│       ├── usp_Merge_Dim_Currency.sql     # Idempotent MERGE procedure managing currency exchange rates in the conformed currency dimension.
+│       ├── usp_Merge_Dim_People.sql       # Stored procedure implementing SCD Type 2 logic (versioning rows via ValidFrom/ValidTo) for employee records.
+│       ├── usp_Merge_Dim_Project.sql      # Stored procedure performing SCD Type 1 updates for project attributes and resolving outrigger keys.
+│       └── usp_Merge_Fact_Invoice.sql     # Stored procedure loading transactional billing facts into fact.Invoice using composite business key matching.
+├── Tables/
+│   ├── dim/
+│   │   ├── Client.sql                     # SCD Type 1 dimension table storing standardized client metadata (Client Code, Name, Parent Client ID).
+│   │   ├── Currency.sql                   # SCD Type 1 dimension table storing ISO currency pairs and period exchange rates.
+│   │   ├── Date.sql                       # SCD Type 0 static calendar dimension populated with YYYYMMDD integer smart keys and time attributes.
+│   │   ├── People.sql                     # SCD Type 2 dimension table tracking historical demographic and organizational changes for employees.
+│   │   └── Project.sql                    # SCD Type 1 dimension table storing project, phase, and task hierarchies alongside role-playing outrigger keys.
+│   ├── fact/
+│   │   └── Invoice.sql                    # Central transactional fact table recording financial billing activity, foreign surrogate keys, and balances.
+│   └── stg/
+│       ├── MasterData_Currency.sql        # Staging landing table for raw exchange rate reference data.
+│       ├── Sage_People.sql                # Staging landing table for raw employee HR data ingested from Sage HR.
+│       ├── Vantage_Client.sql             # Staging landing table for raw client records from Deltek Vantagepoint.
+│       ├── Vantage_Invoice.sql            # Staging landing table for raw invoice and billing transactions from Deltek Vantagepoint.
+│       ├── Vantage_People.sql             # Staging landing table for raw employee financial and rate data from Deltek Vantagepoint.
+│       └── Vantage_Project.sql            # Staging landing table for raw project Work Breakdown Structure (WBS) data from Deltek Vantagepoint.
+└── Views/
+    ├── pbi/
+    │   ├── vw_Dim_Client.sql              # Exposes active non-deleted clients (IsDeleted = 0) with business-friendly column headers for Power BI.
+    │   ├── vw_Dim_Currency.sql            # Exposes active currency reference data for reporting relationships.
+    │   ├── vw_Dim_People.sql              # Exposes active current employee records (IsCurrent = 1 and IsDeleted = 0) with formatted full names.
+    │   ├── vw_Dim_Project.sql             # Exposes non-deleted projects and role-playing outrigger keys ready for Power BI star schema relationships.
+    │   └── vw_Fact_Invoice.sql            # Exposes transactional invoice facts and measure attributes for Power BI report modeling.
+    └── stg/
+        ├── vw_Dim_Client.sql              # Cleanses and standardizes raw client records prior to merging into dim.Client.
+        ├── vw_Dim_Currency.sql            # Extracts unique ISO currency pairs and reformats period rates for dim.Currency.
+        ├── vw_Dim_People.sql              # Merges and deduplicates raw Sage HR and Deltek Vantagepoint employee data into a unified staging stream.
+        ├── vw_Dim_Project.sql             # Resolves surrogate keys (SIDs) for clients, active SCD2 people outriggers, and dates for project loading.
+        └── vw_Fact_Invoice.sql            # Resolves foreign surrogate keys (ProjectSID, ClientSID, CurrencySID, DateSIDs) for invoice fact ingestion.
+```
+
+## Logical Entity-Relationship Diagram (Kimball Star Schema)
+
+```text
+                       ┌──────────────────────────────┐
+                       │          dim.Date            │
+                       ├──────────────────────────────┤
+                       │ PK  DateSID (INT)            │
+                       │     FullDate                 │
+                       │     Year / Quarter / Month   │
+                       └──────────────┬───────────────┘
+                                      │
+           ┌──────────────────────────┴──────────────────────────┐
+           │ (StartDateSID,                                      │ (InvoiceDateSID,
+           │  EndDateSID,                                        │  InvoiceDueDateSID)
+           │  ContractDateSID)                                   │
+           ▼                                                     ▼
+┌─────────────────────────────────┐                    ┌──────────────────────────┐
+│           dim.Project           │                    │       fact.Invoice       │
+├─────────────────────────────────┤                    ├──────────────────────────┤
+│ PK  ProjectSID                  ├───────────────────►│ PK  InvoiceSID           │
+│ SK  SourceSystem,               │   (FK ProjectSID)  │ SK  SourceSystem,        │
+│     DeltekProjectID,            │                    │     ProjectSID,          │
+│     DeltekPhaseID,              │                    │     InvoiceNumber        │
+│     DeltekTaskID                │                    │ FK  ProjectSID           │
+│ FK  ProjectClientSID            │                    │ FK  ClientSID            │
+│ FK  BillingClientSID            │                    │ FK  TransactionCurrencySID◄──────┐
+│ FK  ProjectDirectorPeopleSID    │                    │ FK  InvoiceDateSID       │       │
+│ FK  ProjectManagerPeopleSID     │                    │ FK  InvoiceDueDateSID    │       │
+│ FK  BillerPeopleSID             │                    │     InvoiceDescription   │       │
+│ FK  ServiceLineManagerPeopleSID │                    │     InvoiceBalance       │       │
+│ FK  TechDisciplineManagerSID    │                    └────────────┬─────────────┘       │
+│ FK  ProjectAdminPeopleSID       │                                 │                     │
+│ FK  ProposalManagerPeopleSID    │                                 │                     │
+│ FK  StartDateSID                │                                 │                     │
+│ FK  EndDateSID                  │                                 │                     │
+│ FK  ContractDateSID             │                                 │                     │
+│     ProjectName                 │                                 │                     │
+└────────────────┬────────────────┘                                 │                     │
+                 │                                                  │                     │
+                 │ (7 Role-Playing Outriggers)                      │                     │
+                 ▼                                                  ▼                     │
+┌─────────────────────────────────┐                    ┌──────────────────┐               │
+│           dim.People            │                    │    dim.Client    │               │
+├─────────────────────────────────┤                    ├──────────────────┤               │
+│ PK  PeopleSID                   │                    │ PK  ClientSID    │◄──────────────┤
+│ NK  EmployeeID                  │                    │ NK  ClientID     │ (ProjectClientSID,
+│     FirstName, LastName, Email  │                    │     ClientName   │  BillingClientSID,
+│     JobTitle, Org Structure     │                    │     City, Country│  ClientSID)
+│     SCD2: ValidFrom, ValidTo    │                    └──────────────────┘               │
+│     SCD2: IsCurrent, IsDeleted  │                                                       │
+└─────────────────────────────────┘                                                       │
+                                                                                          │
+                                                       ┌──────────────────┐               │
+                                                       │   dim.Currency   │               │
+                                                       ├──────────────────┤               │
+                                                       │ PK  CurrencySID  ├───────────────┘
+                                                       │ NK  CurrencyCode │ (TransactionCurrencySID)
+                                                       │     CurrencyName │
+                                                       └──────────────────┘
+```
+
+## Data Warehouse Object Lineage Architecture
+
+```text
+[ RAW STAGING TABLES ]        [ PREPARATION STAGING VIEWS ]      [ CONFORMED DIM / FACT ]          [ POWER BI REPORTING VIEWS ]
+
+stg.Vantage_Client       ───► stg.vw_Dim_Client         ───► dim.Client (SCD1)          ───► pbi.vw_Dim_Client
+                                                                 ▲
+stg.MasterData_Currency  ───► stg.vw_Dim_Currency       ───► dim.Currency (SCD1)        ───► pbi.vw_Dim_Currency
+                                                                 ▲
+stg.Vantage_People       ───┐                                    │
+stg.Sage_People          ───┴►stg.vw_Dim_People         ───► dim.People (SCD2)          ───► pbi.vw_Dim_People
+                                                                 ▲
+stg.Vantage_Project      ───► stg.vw_Dim_Project        ───► dim.Project (SCD1)         ───► pbi.vw_Dim_Project
+                                                                 ▲
+stg.Vantage_Invoice      ───► stg.vw_Fact_Invoice       ───► fact.Invoice (Fact)        ───► pbi.vw_Fact_Invoice
+                                                                 ▲
+                                                                 │
+                                                      [ ETL MERGE PROCEDURES ]
+                                                      etl.usp_Merge_Dim_Client
+                                                      etl.usp_Merge_Dim_Currency
+                                                      etl.usp_Merge_Dim_People
+                                                      etl.usp_Merge_Dim_Project
+                                                      etl.usp_Merge_Fact_Invoice
+```
 
 ## Create Raw Staging Tables
 
