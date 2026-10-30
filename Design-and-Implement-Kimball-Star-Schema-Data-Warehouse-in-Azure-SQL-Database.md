@@ -1,5 +1,7 @@
 # Architecture
 
+<img alt="image" src="https://github.com/user-attachments/assets/5bc682de-2449-4774-9046-34af1c951de5" />
+
 # Concepts
 
 ## Kimball
